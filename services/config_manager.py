@@ -419,12 +419,12 @@ class ConfigManager:
                     if not (5 <= agently_timeout <= 120):
                         err(
                             "channels.mail_agently.timeout_seconds",
-                            "agently-cli 发送超时需为 5~120 秒",
+                            "Agent 邮箱发送超时需为 5~120 秒",
                         )
                 except (TypeError, ValueError):
                     err(
                         "channels.mail_agently.timeout_seconds",
-                        "agently-cli 发送超时必须为整数",
+                        "Agent 邮箱发送超时必须为整数",
                     )
 
         # 3) 安全

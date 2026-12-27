@@ -1,29 +1,32 @@
-"""QQ Agent 邮箱（agently-cli）邮件通道。
+"""QQ Agent 邮箱（agent.qq.com）邮件通道 —— 插件内 OAuth 授权 + HTTP API 直连发信。
 
-通过腾讯 QQ 邮箱团队的 ``agently-cli`` 命令行发信（OAuth 设备码授权，无需域名 / SMTP 授权码）：
-先由管理员在服务器上一次性执行 ``agently-cli auth login`` 完成授权，插件随后以子进程调用：
+与旧版通过 agently-cli 子进程调用不同，本实现：
+    - OAuth 设备码授权、令牌保存与刷新由 services/agent_mail_auth.py 在插件内完成；
+    - 发信直接调用 ``POST https://api.agent.qq.com/v1/aliases/{alias_id}/messages/send``
+      （``Authorization: Bearer <access_token>``），无需任何外部可执行文件，Docker 友好。
 
-    agently-cli message +send --to <收件人> --subject <主题> \\
-        --body-file ./body.html --body-format html --confirmed
-
-凭据由 agently-cli 自行保存在运行用户主目录（~/.agently-cli、~/.local/share/agently-cli），
-本通道只解析 CLI 的 JSON 输出信封（成功 data.queued=true；失败 error.type/error.message）。
+请求体（与 agently-cli 探测结果一致）：
+    {"body": "<html>", "body_format": "HTML", "skip_confirmation": true,
+     "subject": "...", "to": [{"email": "..."}]}
+成功响应：HTTP 200 ``{"queued": true}``。
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
-import os
-import shutil
-import tempfile
 import time
-from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
 
 from ..core.redact import redact_text
+from ..services.agent_mail_auth import (
+    AgentMailAuth,
+    AgentMailAuthError,
+    get_agent_mail_auth,
+)
 from .base import (
     Channel,
-    ChannelError,
     Message,
     SendResult,
     classify_message,
@@ -33,37 +36,6 @@ from .base import (
     render_email_html,
 )
 
-# agently-cli 约定的退出码 → (error_kind, retryable, 用户提示)
-_EXIT_CODE_MAP: dict[int, tuple[str, bool, str]] = {
-    1: ("network", True, "agently-cli 服务端异常或网络抖动，请稍后重试"),
-    2: ("config", False, "agently-cli 参数不合规，请检查收件地址/主题/正文"),
-    3: (
-        "auth",
-        False,
-        "Agent 邮箱授权失效或过期：请在服务器执行 agently-cli auth login 重新授权",
-    ),
-    4: ("network", True, "agently-cli 本地网络异常，请稍后重试"),
-    6: ("unknown", False, "Agent 邮箱拒绝发送（收件人被退订/黑名单/不存在等）"),
-    7: ("rate_limit", True, "Agent 邮箱触发限频（每分钟/每小时/每日额度），请稍后重试"),
-    8: ("config", False, "agently-cli 提示需要确认令牌（内部错误，请检查 CLI 版本）"),
-}
-
-_ERR_TYPE_MAP: dict[str, tuple[str, bool, str]] = {
-    "auth": (
-        "auth",
-        False,
-        "Agent 邮箱授权失效或过期：请在服务器执行 agently-cli auth login 重新授权",
-    ),
-    "expired_token": (
-        "auth",
-        False,
-        "Agent 邮箱授权失效或过期：请在服务器执行 agently-cli auth login 重新授权",
-    ),
-    "rate_limit": ("rate_limit", True, "Agent 邮箱触发限频，请稍后重试"),
-    "rate_limited": ("rate_limit", True, "Agent 邮箱触发限频，请稍后重试"),
-    "network": ("network", True, "agently-cli 网络异常，请稍后重试"),
-}
-
 
 class MailAgentlyChannel(Channel):
     name = "mail_agently"
@@ -71,168 +43,123 @@ class MailAgentlyChannel(Channel):
     kind = "email"
     supports_url = True
 
-    def __init__(self, cfg: dict, *, timeout: float = 12.0) -> None:
+    def __init__(
+        self,
+        cfg: dict,
+        *,
+        timeout: float = 12.0,
+        auth: AgentMailAuth | None = None,
+    ) -> None:
         self.cfg = dict(cfg or {})
-        self.cli_path = (
-            str(self.cfg.get("cli_path") or "agently-cli").strip() or "agently-cli"
-        )
         try:
             override = float(self.cfg.get("timeout_seconds") or 0)
         except (TypeError, ValueError):
             override = 0.0
         self.timeout = override if override > 0 else float(timeout)
+        self._auth = auth
 
-    # ---------- 可执行文件定位 ----------
-    def _find_cli(self) -> str | None:
-        """定位 agently-cli：显式路径 → PATH → 常见安装位置（~/.local/bin 等）。"""
-        path = self.cli_path
-        if os.sep in path or (os.altsep and os.altsep in path):
-            p = Path(path).expanduser()
-            return str(p) if p.is_file() else None
-        found = shutil.which(path)
-        if found:
-            return found
-        home = Path.home()
-        for candidate in (
-            home / ".local" / "bin" / path,
-            home / ".local" / "opt" / "agently-cli" / "package" / "bin" / path,
-        ):
-            if candidate.is_file():
-                return str(candidate)
-        return None
-
-    async def _run_cli(
-        self,
-        cli: str,
-        args: list[str],
-        *,
-        timeout: float,
-        cwd: str | None = None,
-    ) -> tuple[int, str, str]:
-        """执行 agently-cli，返回 (退出码, stdout, stderr)；超时抛 TimeoutError。"""
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                cli,
-                *args,
-                cwd=cwd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except FileNotFoundError as exc:
-            raise ChannelError(
-                f"未找到 agently-cli 可执行文件（{cli}）", kind="config"
-            ) from exc
-        except OSError as exc:
-            raise ChannelError(
-                f"无法启动 agently-cli：{redact_text(str(exc))[:120]}", kind="config"
-            ) from exc
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except TimeoutError:
-            proc.kill()
-            try:
-                await proc.wait()
-            except Exception:  # noqa: BLE001, S110 - 进程可能已退出
-                pass
-            raise
-        return (
-            int(proc.returncode or 0),
-            out.decode("utf-8", "replace"),
-            err.decode("utf-8", "replace"),
-        )
+    @property
+    def auth(self) -> AgentMailAuth:
+        return self._auth if self._auth is not None else get_agent_mail_auth()
 
     # ---------- 自检 ----------
     async def health_check(self) -> tuple[bool, str]:
-        cli = self._find_cli()
-        if not cli:
-            return False, (
-                f"未找到 agently-cli 可执行文件（{self.cli_path}）：请在服务器安装 "
-                "@tencent-qqmail/agently-cli 并执行 agently-cli auth login 完成授权"
+        auth = self.auth
+        st = auth.status()
+        if not st.get("authorized"):
+            login = st.get("login") or {}
+            if login.get("status") == "pending":
+                return (
+                    False,
+                    "QQ Agent 邮箱等待授权确认（请在管理台「Agent 邮箱」卡片扫码，或发送 /sc agent login）",
+                )
+            return (
+                False,
+                "QQ Agent 邮箱未授权：请在管理台「Agent 邮箱」卡片扫码授权，或发送 /sc agent login",
             )
-        try:
-            _rc, out, _err = await self._run_cli(
-                cli, ["auth", "status"], timeout=min(self.timeout, 8.0)
-            )
-        except (TimeoutError, ChannelError, OSError) as exc:
-            return False, f"agently-cli 自检失败: {redact_text(str(exc))[:120]}"
-        try:
-            envelope = json.loads((out or "").strip())
-        except ValueError:
-            return False, "agently-cli auth status 输出无法解析"
-        data = envelope.get("data") if isinstance(envelope, dict) else None
-        if isinstance(data, dict) and data.get("logged_in"):
-            return True, "QQ Agent 邮箱已授权（agently-cli 凭据有效）"
-        return (
-            False,
-            "agently-cli 未授权或凭据已过期：请在服务器执行 agently-cli auth login 重新授权",
-        )
+        email = st.get("email")
+        if not email:
+            try:
+                alias = await auth.get_primary_alias()
+                email = alias.get("email")
+            except AgentMailAuthError as exc:
+                return False, f"QQ Agent 邮箱授权异常：{redact_text(str(exc))[:120]}"
+        return True, f"QQ Agent 邮箱已授权（{email or '已授权'}，插件内 OAuth）"
 
     # ---------- 发送 ----------
-    def _build_send_args(self, to: str, subject: str) -> list[str]:
-        return [
-            "message",
-            "+send",
-            "--to",
-            to,
-            "--subject",
-            subject,
-            "--body-file",
-            "./body.html",
-            "--body-format",
-            "html",
-            "--confirmed",
-        ]
+    def _build_payload(self, to: str, subject: str, html: str) -> dict[str, Any]:
+        return {
+            "body": html,
+            "body_format": "HTML",
+            "skip_confirmation": True,
+            "subject": subject,
+            "to": [{"email": to}],
+        }
 
-    def _parse_send_result(
-        self, rc: int, out: str, err: str, start: float
-    ) -> SendResult:
-        """把 CLI 的退出码 + JSON 信封映射为统一 SendResult。"""
+    def _parse_send_response(self, resp: httpx.Response, start: float) -> SendResult:
+        """把 Agent 邮箱发信 API 的响应映射为统一 SendResult。"""
         latency = elapsed_ms(start)
         try:
-            loaded = json.loads((out or "").strip() or "{}")
+            body = resp.json() if resp.content else {}
         except ValueError:
-            loaded = None
-        envelope = loaded if isinstance(loaded, dict) else None
-        data = envelope.get("data") if envelope else None
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
 
-        if rc == 0 and envelope and envelope.get("ok") is True:
-            if isinstance(data, dict) and data.get("confirmation_required"):
+        if 200 <= resp.status_code < 300:
+            if body.get("queued") is False:
                 return SendResult(
                     ok=False,
-                    error="agently-cli 仍要求二次确认（--confirmed 未生效），请检查 CLI 版本",
-                    error_kind="config",
+                    error="Agent 邮箱未排队发送（服务端返回 queued=false）",
+                    error_kind="unknown",
                     retryable=False,
                     latency_ms=latency,
                 )
             msg_id = None
+            data = body.get("data")
             if isinstance(data, dict):
-                msg_id = data.get("message_id") or data.get("msg_id") or data.get("id")
+                msg_id = data.get("message_id") or data.get("msg_id")
+            msg_id = msg_id or body.get("message_id") or body.get("msg_id")
             return SendResult(
                 ok=True,
                 provider_msg_id=str(msg_id) if msg_id else None,
                 latency_ms=latency,
             )
 
-        error_obj = envelope.get("error") if envelope else None
-        err_type = ""
         err_msg = ""
-        if isinstance(error_obj, dict):
-            err_type = str(error_obj.get("type") or "")
-            err_msg = str(error_obj.get("message") or "")
-        detail = redact_text((err_msg or err or out or "未知错误").strip())[:200]
-
-        mapped = _EXIT_CODE_MAP.get(rc) or _ERR_TYPE_MAP.get(err_type.lower())
-        if mapped:
-            kind, retryable, hint = mapped
+        err = body.get("error")
+        if isinstance(err, dict):
+            err_msg = str(err.get("message") or err.get("msg") or err.get("code") or "")
+        elif isinstance(err, str):
+            err_msg = err
+        err_msg = (
+            err_msg or str(body.get("message") or body.get("errmsg") or "").strip()
+        )
+        if not err_msg:
+            err_msg = (resp.text or "").strip()
+        detail = redact_text(err_msg)[:200]
+        code = resp.status_code
+        if code in (401, 403):
+            kind, retryable = "auth", False
+            hint = "Agent 邮箱授权失效或无权限，请在管理台「Agent 邮箱」卡片或发送 /sc agent login 重新授权"
+        elif code == 429:
+            kind, retryable = "rate_limit", True
+            hint = "Agent 邮箱触发限频（每分钟 10 次 / 每小时 200 次 / 每日 50 封），请稍后重试"
+        elif code >= 500:
+            kind, retryable = "network", True
+            hint = "Agent 邮箱服务端异常，请稍后重试"
+        elif code in (400, 404, 422):
+            kind, retryable = "config", False
+            hint = "Agent 邮箱请求参数或收件地址不合规"
         else:
-            kind, retryable, hint = classify_message(err_type or str(rc), detail)
+            kind, retryable, hint = classify_message(str(code), detail)
         return SendResult(
             ok=False,
-            error=f"{hint}（{detail}）",
+            error=f"{hint}（HTTP {code}：{detail or '无错误详情'}）",
             error_kind=kind,
             retryable=retryable,
             latency_ms=latency,
-            code=err_type or (str(rc) if rc else None),
+            code=str(code),
         )
 
     async def send(self, to: str, content: Message) -> SendResult:
@@ -242,56 +169,54 @@ class MailAgentlyChannel(Channel):
             return SendResult(
                 ok=False, error="收件人邮箱为空", error_kind="config", retryable=False
             )
-        cli = self._find_cli()
-        if not cli:
-            return SendResult(
-                ok=False,
-                error=(
-                    "未找到 agently-cli：请在服务器安装 @tencent-qqmail/agently-cli "
-                    "并执行 agently-cli auth login 完成授权"
-                ),
-                error_kind="config",
-                retryable=False,
-            )
+        auth = self.auth
         subject = (content.subject or "[iOS 快捷指令]")[:500]
         html = content.html or render_email_html(content)
         try:
-            with tempfile.TemporaryDirectory(prefix="agently_mail_") as tmp:
-                Path(tmp, "body.html").write_text(html, encoding="utf-8")
-                rc, out, err = await self._run_cli(
-                    cli,
-                    self._build_send_args(target, subject),
-                    timeout=self.timeout,
-                    cwd=tmp,
+            alias = await auth.get_primary_alias()
+            alias_id = str(alias.get("alias_id") or "")
+            if not alias_id:
+                return SendResult(
+                    ok=False,
+                    error="Agent 邮箱账号缺少发信别名（alias_id）",
+                    error_kind="config",
+                    retryable=False,
+                    latency_ms=elapsed_ms(start),
                 )
-        except TimeoutError:
+            resp = await auth.api_request(
+                "POST",
+                f"/v1/aliases/{quote(alias_id, safe='')}/messages/send",
+                json_body=self._build_payload(target, subject, html),
+                timeout=self.timeout,
+            )
+        except AgentMailAuthError as exc:
             return SendResult(
                 ok=False,
-                error="agently-cli 发送超时",
+                error=str(exc),
+                error_kind=exc.kind or "auth",
+                retryable=exc.retryable,
+                latency_ms=elapsed_ms(start),
+            )
+        except httpx.TimeoutException:
+            return SendResult(
+                ok=False,
+                error="Agent 邮箱 API 请求超时",
                 error_kind="network",
                 retryable=True,
                 latency_ms=elapsed_ms(start),
             )
-        except ChannelError as exc:
+        except httpx.HTTPError as exc:
             return SendResult(
                 ok=False,
-                error=str(exc),
-                error_kind=exc.kind or "config",
-                retryable=exc.retryable,
+                error=f"Agent 邮箱网络异常：{type(exc).__name__}",
+                error_kind="network",
+                retryable=True,
                 latency_ms=elapsed_ms(start),
             )
-        except OSError as exc:
-            return SendResult(
-                ok=False,
-                error=f"agently-cli 调用失败：{redact_text(str(exc))[:120]}",
-                error_kind="config",
-                retryable=False,
-                latency_ms=elapsed_ms(start),
-            )
-        return self._parse_send_result(rc, out, err, start)
+        return self._parse_send_response(resp, start)
 
     def describe(self) -> str:
-        return "agently_cli(agent mail)"
+        return "agent_mail(oauth+http)"
 
 
 @register_channel("email", "agently")

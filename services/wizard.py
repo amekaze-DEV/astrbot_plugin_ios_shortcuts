@@ -61,20 +61,13 @@ _FIELD_SPECS: dict[str, list[tuple[str, str, bool]]] = {
         ("channels.smtp.password", "SMTP 密码/授权码（可留空，回复 - 跳过）", True),
         ("channels.smtp.from_addr", "发件人邮箱地址", False),
     ],
-    "agently": [
-        (
-            "channels.mail_agently.cli_path",
-            "agently-cli 可执行文件路径（直接回复 - 使用默认 agently-cli；需先在服务器执行 agently-cli auth login 完成授权）",
-            True,
-        ),
-    ],
 }
 
 _PROVIDER_LABELS = {
     "aliyun": "阿里云 DirectMail",
     "tencent": "腾讯云 SES",
     "smtp": "通用 SMTP",
-    "agently": "QQ Agent 邮箱（agently-cli）",
+    "agently": "QQ Agent 邮箱（agent.qq.com）",
 }
 
 _YES = {"y", "yes", "是", "1", "好", "ok", "确认"}
@@ -102,7 +95,7 @@ class SetupWizard:
             "  1) 阿里云邮件推送 DirectMail（推荐，API 自由正文，2000 封免费额度）\n"
             "  2) 腾讯云邮件推送 SES（模板制，需先申请邮件模板）\n"
             "  3) 通用 SMTP（SendCloud / 企业邮箱 / 阿里云 smtpdm.aliyun.com 等）\n"
-            "  4) QQ Agent 邮箱（agently-cli，需先在服务器执行 agently-cli auth login 完成设备授权）\n"
+            "  4) QQ Agent 邮箱（agent.qq.com，插件内 OAuth 扫码授权，无需填写凭证）\n"
             "  0) 跳过凭证配置（仅配置绑定与自动触发）"
         )
 
@@ -131,6 +124,21 @@ class SetupWizard:
         if provider is None:
             session["step"] = "ask_test"
             return "已跳过凭证配置。\n第 3 步 / 5：是否发送一条测试邮件？回复 y / n（当前通道可能未配置）。"
+        if provider == "agently":
+            # Agent 邮箱走插件内 OAuth 授权，无需填写凭证：直接启用通道并引导授权
+            cfg = self.plugin.cfg
+            cfg.set("channels.mail_provider", "agently")
+            enabled = cfg.get_list("channels.enabled", ["email"])
+            if "email" not in enabled:
+                cfg.set("channels.enabled", ["email"] + enabled)
+            await cfg.save()
+            await self.plugin.after_config_change()
+            session["step"] = "ask_test"
+            return (
+                "已选择：QQ Agent 邮箱（agent.qq.com，插件内 OAuth 授权，无需填写凭证）。\n"
+                "请先完成授权：发送 /sc agent login 获取授权链接，或到 WebUI 管理台「Agent 邮箱」卡片扫码。\n"
+                "第 3 步 / 5：是否发送一条测试邮件？回复 y / n"
+            )
         fields = [
             {"path": p, "prompt": prompt, "optional": optional}
             for p, prompt, optional in _FIELD_SPECS[provider]

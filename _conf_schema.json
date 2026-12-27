@@ -41,7 +41,7 @@
         "description": "邮件服务商",
         "default": "aliyun",
         "options": ["none", "smtp", "aliyun", "tencent", "agently"],
-        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agently-cli）"]
+        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agent.qq.com）"]
       },
       "smtp": {
         "type": "object",
@@ -89,10 +89,9 @@
       },
       "mail_agently": {
         "type": "object",
-        "description": "QQ Agent 邮箱（agently-cli 命令行；需先在服务器执行 agently-cli auth login 完成 OAuth 授权）",
+        "description": "QQ Agent 邮箱（插件内 OAuth 设备码授权 + HTTP API 发信，无需外挂 agently-cli；授权入口：管理台「Agent 邮箱」卡片或 /sc agent login）",
         "items": {
-          "cli_path": {"type": "string", "description": "agently-cli 可执行文件路径（默认 agently-cli，自动查找 PATH 与 ~/.local/bin）", "default": "agently-cli"},
-          "timeout_seconds": {"type": "int", "description": "CLI 发送超时（秒，5~120）", "default": 25}
+          "timeout_seconds": {"type": "int", "description": "Agent 邮箱 API 发送超时（秒，5~120）", "default": 25}
         }
       }
     }

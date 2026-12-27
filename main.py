@@ -1,7 +1,7 @@
 """AstrBot 插件 astrbot_plugin_ios_shortcuts 入口。
 
 职责：
-    - 注册 /sc 指令组（setup / config / bind / confirm / parse / test / doctor / contract / rule）
+    - 注册 /sc 指令组（setup / config / bind / confirm / parse / test / doctor / contract / rule / agent）
     - 自动监听消息：解析高德/百度/腾讯地图分享 → 生成对应地图 App 的 iOS 功能 URL（Deep Link）→ 投递到绑定邮箱
     - 注册 LLM 工具（Agent 配置助手）
     - 生命周期管理（initialize / terminate）
@@ -29,6 +29,7 @@ from .core.intent import APP_LABELS, MODE_LABELS, TYPE_LABELS
 from .core.redact import mask_email, redact_text
 from .rules import ShortLinkResolver, build_default_registry
 from .services import (
+    AgentMailAuthError,
     Binder,
     BindError,
     CircuitBreaker,
@@ -40,6 +41,7 @@ from .services import (
     RateLimiter,
     SetupWizard,
     build_doctor_report,
+    get_agent_mail_auth,
     normalize_email,
 )
 
@@ -82,6 +84,8 @@ class IosShortcutsPlugin(Star):
         # 数据目录与绑定存储
         self.data_dir = self._resolve_data_dir()
         self.store = JsonStore(self.data_dir / "bindings.json")
+        # QQ Agent 邮箱：插件内 OAuth 设备码授权 + 令牌管理（与邮件通道共用同一实例）
+        self.agent_auth = get_agent_mail_auth(self.data_dir)
         self.binder = Binder(
             self.store,
             code_ttl=self.cfg.get_int("security.bind_code_ttl_seconds", 600),
@@ -213,6 +217,10 @@ class IosShortcutsPlugin(Star):
                 pass
         try:
             await self.resolver.aclose()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        try:
+            await self.agent_auth.close()
         except Exception:  # noqa: BLE001, S110
             pass
         self._log.info("iOS 快捷指令插件已卸载")
@@ -501,6 +509,65 @@ class IosShortcutsPlugin(Star):
         """输出高德/百度/腾讯地图 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://）写法与参数说明"""
         for chunk in _chunks(contract.build_contract_text()):
             yield event.plain_result(chunk)
+
+    @sc.command("agent")
+    async def sc_agent(self, event: AstrMessageEvent, arg: GreedyStr):
+        """Agent 邮箱授权管理（管理员）：/sc agent status|login|logout"""
+        if not self._is_admin(event):
+            yield event.plain_result("⛔ 仅管理员可以管理 Agent 邮箱授权。")
+            return
+        action = (arg or "status").strip().lower() or "status"
+        if action in ("login", "start", "auth"):
+            try:
+                info = await self.agent_auth.start_login()
+            except AgentMailAuthError as exc:
+                yield event.plain_result(f"❌ 发起授权失败：{redact_text(str(exc))}")
+                return
+            ttl_min = max(1, int(info.get("expires_in") or 600) // 60)
+            yield event.plain_result(
+                "请在浏览器打开以下链接完成 Agent 邮箱授权（微信扫码/确认在腾讯页面完成）：\n"
+                f"{info.get('browser_url')}\n"
+                f"备用输入码：{info.get('input_code') or '—'}；{ttl_min} 分钟内有效。\n"
+                "授权完成后可发送 /sc agent status 查看状态。"
+            )
+            return
+        if action in ("logout", "revoke"):
+            await self.agent_auth.logout()
+            yield event.plain_result("✅ 已解除 Agent 邮箱授权（本地令牌已清除）。")
+            return
+        if action in ("status", "info"):
+            st = self.agent_auth.status()
+            if st.get("authorized") and not st.get("email"):
+                try:
+                    await self.agent_auth.get_primary_alias(force=True)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                st = self.agent_auth.status()
+            lines = ["【Agent 邮箱授权状态】"]
+            if st.get("authorized"):
+                lines.append("状态：已授权")
+                lines.append(
+                    f"发信邮箱：{st.get('email') or '（暂未获取到别名，稍后重试）'}"
+                )
+                lines.append(f"令牌有效期至：{st.get('expires_at') or '—'}")
+            else:
+                lines.append("状态：未授权")
+                lines.append(
+                    "授权方式：管理台「Agent 邮箱」卡片扫码，或发送 /sc agent login"
+                )
+            login = st.get("login") or {}
+            if login.get("status") == "pending" and login.get("browser_url"):
+                lines.append(f"待完成授权链接：{login['browser_url']}")
+                if login.get("input_code"):
+                    lines.append(f"备用输入码：{login['input_code']}")
+                lines.append(f"链接过期时间：{login.get('expires_at') or '—'}")
+            elif login.get("status") in ("expired", "denied", "error") and login.get(
+                "error"
+            ):
+                lines.append(f"上次授权结果：{login['error']}")
+            yield event.plain_result("\n".join(lines))
+            return
+        yield event.plain_result("用法：/sc agent status | login | logout")
 
     @sc.command("config")
     async def sc_config(self, event: AstrMessageEvent, rest: GreedyStr):

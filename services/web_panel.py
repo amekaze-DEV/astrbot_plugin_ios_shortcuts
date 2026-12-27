@@ -20,6 +20,7 @@ from astrbot.api.web import json_response, request
 
 from ..core import contract
 from ..core.redact import redact_text
+from .agent_mail_auth import AgentMailAuthError, make_qr_svg
 from .binder import normalize_email
 
 ROUTE_PREFIX = "/astrbot_plugin_ios_shortcuts"
@@ -41,6 +42,26 @@ ROUTE_SPECS: tuple[tuple[str, list[str], str], ...] = (
     ),
     (f"{ROUTE_PREFIX}/test", ["POST"], "管理台：向指定地址发送一条测试消息"),
     (f"{ROUTE_PREFIX}/rule", ["POST"], "管理台：规则启停/重载/列表"),
+    (
+        f"{ROUTE_PREFIX}/agent_auth/start",
+        ["POST"],
+        "管理台：发起 Agent 邮箱 OAuth 设备码授权（返回授权链接与二维码）",
+    ),
+    (
+        f"{ROUTE_PREFIX}/agent_auth/status",
+        ["GET"],
+        "管理台：查询 Agent 邮箱授权状态",
+    ),
+    (
+        f"{ROUTE_PREFIX}/agent_auth/logout",
+        ["POST"],
+        "管理台：解除 Agent 邮箱授权",
+    ),
+    (
+        f"{ROUTE_PREFIX}/auth/start",
+        ["GET"],
+        "Agent 邮箱顶层授权跳转页（浏览器直接打开：申请设备码并 302 跳转腾讯授权页）",
+    ),
 )
 
 
@@ -148,6 +169,7 @@ async def build_status(plugin) -> dict[str, Any]:
         "rules": plugin.registry.list_info(),
         "bindings": bindings,
         "alerts": alerts,
+        "agent_mail": await agent_auth_status(plugin),
         "config": cfg.masked_dict(),
         "generated_at": time.time(),
     }
@@ -335,6 +357,91 @@ async def manage_rule(
     return False, "action 仅支持 list / enable / disable / reload", {}
 
 
+# ---------------- Agent 邮箱（agent.qq.com）OAuth 授权 ----------------
+
+
+def _empty_agent_status() -> dict[str, Any]:
+    return {
+        "authorized": False,
+        "email": None,
+        "alias_id": None,
+        "expires_at": None,
+        "expires_ts": None,
+        "login": {
+            "status": "idle",
+            "browser_url": "",
+            "input_code": "",
+            "expires_in": 0,
+            "expires_at": None,
+            "error": "",
+        },
+    }
+
+
+async def agent_auth_status(plugin) -> dict[str, Any]:
+    """返回 Agent 邮箱授权状态（脱敏，不含任何令牌）。"""
+    auth = getattr(plugin, "agent_auth", None)
+    if auth is None:
+        return _empty_agent_status()
+    try:
+        return auth.status()
+    except Exception as exc:  # noqa: BLE001
+        data = _empty_agent_status()
+        data["login"]["status"] = "error"
+        data["login"]["error"] = redact_text(str(exc))[:150]
+        return data
+
+
+async def start_agent_auth(plugin) -> tuple[bool, str, dict[str, Any]]:
+    """发起 Agent 邮箱设备码授权：返回授权链接、备用输入码与二维码 SVG。"""
+    auth = getattr(plugin, "agent_auth", None)
+    if auth is None:
+        return False, "Agent 邮箱授权服务未初始化", {}
+    try:
+        info = await auth.start_login()
+    except AgentMailAuthError as exc:
+        return False, redact_text(str(exc))[:200], {}
+    data = dict(info)
+    browser_url = str(info.get("browser_url") or "")
+    data["qr_svg"] = make_qr_svg(browser_url) or ""
+    return True, "已生成 Agent 邮箱授权链接，请扫码或打开链接完成授权", data
+
+
+async def logout_agent_auth(plugin) -> tuple[bool, str, dict[str, Any]]:
+    """解除 Agent 邮箱本地授权（清除令牌并取消待完成的轮询）。"""
+    auth = getattr(plugin, "agent_auth", None)
+    if auth is None:
+        return False, "Agent 邮箱授权服务未初始化", {}
+    await auth.logout()
+    return (
+        True,
+        "已解除 Agent 邮箱授权（本地令牌已清除）",
+        await agent_auth_status(plugin),
+    )
+
+
+async def agent_redirect_page(plugin):
+    """顶层授权跳转页：申请设备码后 302 到腾讯授权页（浏览器直接打开时使用）。"""
+    import html as html_lib
+
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    auth = getattr(plugin, "agent_auth", None)
+    if auth is None:
+        return HTMLResponse("<h3>Agent 邮箱授权服务未初始化</h3>", status_code=500)
+    try:
+        info = await auth.start_login()
+    except AgentMailAuthError as exc:
+        msg = html_lib.escape(redact_text(str(exc))[:200])
+        return HTMLResponse(
+            f"<h3>发起 Agent 邮箱授权失败</h3><p>{msg}</p>", status_code=502
+        )
+    browser_url = str(info.get("browser_url") or "")
+    if not browser_url:
+        return HTMLResponse("<h3>授权服务未返回授权链接</h3>", status_code=502)
+    return RedirectResponse(browser_url, status_code=302)
+
+
 def register_web_apis(plugin) -> list[str]:
     """向 AstrBot 注册管理台后端 Web API；返回已注册的路由列表。"""
     register = getattr(getattr(plugin, "context", None), "register_web_api", None)
@@ -373,12 +480,30 @@ def register_web_apis(plugin) -> list[str]:
         )
         return _ok({"message": msg, **data}) if ok else _fail(msg, data)
 
+    async def _agent_start():
+        ok, msg, data = await start_agent_auth(plugin)
+        return _ok({"message": msg, **data}) if ok else _fail(msg, data)
+
+    async def _agent_status():
+        return _ok(await agent_auth_status(plugin))
+
+    async def _agent_logout():
+        ok, msg, data = await logout_agent_auth(plugin)
+        return _ok({"message": msg, **data}) if ok else _fail(msg, data)
+
+    async def _agent_redirect():
+        return await agent_redirect_page(plugin)
+
     handlers = {
         f"{ROUTE_PREFIX}/status": _status,
         f"{ROUTE_PREFIX}/config": _config,
         f"{ROUTE_PREFIX}/parse": _parse,
         f"{ROUTE_PREFIX}/test": _test,
         f"{ROUTE_PREFIX}/rule": _rule,
+        f"{ROUTE_PREFIX}/agent_auth/start": _agent_start,
+        f"{ROUTE_PREFIX}/agent_auth/status": _agent_status,
+        f"{ROUTE_PREFIX}/agent_auth/logout": _agent_logout,
+        f"{ROUTE_PREFIX}/auth/start": _agent_redirect,
     }
     registered: list[str] = []
     for route, methods, desc in ROUTE_SPECS:

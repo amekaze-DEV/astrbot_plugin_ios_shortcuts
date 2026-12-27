@@ -55,7 +55,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
                 "template_id": "",
             },
             "mail_agently": {
-                "cli_path": "agently-cli",
                 "timeout_seconds": 25,
             },
         },

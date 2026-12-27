@@ -12,12 +12,16 @@ from astrbot_plugin_ios_shortcuts.main import IosShortcutsPlugin
 from astrbot_plugin_ios_shortcuts.services.web_panel import (
     ROUTE_PREFIX,
     ROUTE_SPECS,
+    agent_auth_status,
+    agent_redirect_page,
     apply_config_updates,
     build_status,
+    logout_agent_auth,
     manage_rule,
     preview_parse,
     register_web_apis,
     send_test,
+    start_agent_auth,
 )
 
 from tests.conftest import FakeChannel, make_config
@@ -65,6 +69,10 @@ def test_manager_page_html_exists_and_uses_bridge():
     # 调用的后端 endpoint 与 web_panel 注册的路由一致
     for ep in ("status", "config", "parse", "test", "rule"):
         assert f'"{ep}"' in html
+    # Agent 邮箱授权卡片：发起/查询/解除授权与二维码容器
+    for ep in ("agent_auth/start", "agent_auth/status", "agent_auth/logout"):
+        assert f'"{ep}"' in html
+    assert "Agent 邮箱授权" in html and "agent-qr" in html
     # 页面不应包含任何内置密钥/联系方式示例值
     assert "super-secret-value" not in html
 
@@ -85,12 +93,25 @@ async def test_register_web_apis_registers_expected_routes(monkeypatch, tmp_path
             f"{ROUTE_PREFIX}/parse",
             f"{ROUTE_PREFIX}/test",
             f"{ROUTE_PREFIX}/rule",
+            f"{ROUTE_PREFIX}/agent_auth/start",
+            f"{ROUTE_PREFIX}/agent_auth/status",
+            f"{ROUTE_PREFIX}/agent_auth/logout",
+            f"{ROUTE_PREFIX}/auth/start",
         }
         # initialize() 已自动注册一次；显式再注册应覆盖同路由同方法，不产生重复
         assert set(ctx.routes.keys()) == set(routes)
         methods = {route: spec[1] for route, spec in ctx.routes.items()}
         assert methods[f"{ROUTE_PREFIX}/status"] == ["GET"]
-        for ep in ("config", "parse", "test", "rule"):
+        assert methods[f"{ROUTE_PREFIX}/agent_auth/status"] == ["GET"]
+        assert methods[f"{ROUTE_PREFIX}/auth/start"] == ["GET"]
+        for ep in (
+            "config",
+            "parse",
+            "test",
+            "rule",
+            "agent_auth/start",
+            "agent_auth/logout",
+        ):
             assert methods[f"{ROUTE_PREFIX}/{ep}"] == ["POST"]
         for _handler, _methods, desc in ctx.routes.values():
             assert desc
@@ -126,6 +147,8 @@ async def test_build_status_masks_sensitive_fields(monkeypatch, tmp_path):
         assert any(r["name"] == "amap" for r in data["rules"])
         assert data["bindings"] == []
         assert data["alerts"] and "熔断" in data["alerts"][0]["message"]
+        assert data["agent_mail"]["authorized"] is False
+        assert data["agent_mail"]["login"]["status"] == "idle"
         # 脱敏：任何明文密钥/完整邮箱都不允许出现在状态 JSON 中
         dumped = json.dumps(data, ensure_ascii=False)
         for raw in (
@@ -350,6 +373,112 @@ async def test_send_test_endpoint(monkeypatch, tmp_path):
         assert "通道测试" in fake.calls[0][1].subject
         assert data["provider"] == "fake_provider"
         assert set(data) >= {"ok", "provider", "latency_ms", "attempts"}
+    finally:
+        await plugin.terminate()
+
+
+class _FakeAgentAuth:
+    """管理台授权接口测试用的假 Agent 邮箱授权对象。"""
+
+    def __init__(self) -> None:
+        self.authorized = False
+        self.pending = "idle"
+        self.logged_out = False
+
+    def status(self):
+        pending_box = self.pending == "pending"
+        return {
+            "authorized": self.authorized,
+            "email": "carplaybot@agent.qq.com" if self.authorized else None,
+            "alias_id": "alias_1" if self.authorized else None,
+            "expires_at": "2026-12-28T00:00:00Z" if self.authorized else None,
+            "expires_ts": None,
+            "login": {
+                "status": self.pending,
+                "browser_url": (
+                    "https://agent.qq.com/page/oauth?oauth_type=device&user_code=uc_1"
+                    if pending_box
+                    else ""
+                ),
+                "input_code": "ic_1" if pending_box else "",
+                "expires_in": 600 if pending_box else 0,
+                "expires_at": None,
+                "error": "",
+            },
+        }
+
+    async def start_login(self):
+        self.pending = "pending"
+        return {
+            "status": "pending",
+            "browser_url": "https://agent.qq.com/page/oauth?oauth_type=device&user_code=uc_1",
+            "input_code": "ic_1",
+            "expires_in": 600,
+            "expires_at": "2026-12-28T00:10:00Z",
+        }
+
+    async def logout(self):
+        self.logged_out = True
+        self.authorized = False
+        self.pending = "idle"
+
+
+@pytest.mark.asyncio
+async def test_agent_auth_web_endpoints(monkeypatch, tmp_path):
+    plugin, _ctx = make_plugin(monkeypatch, tmp_path)
+    await plugin.initialize()
+    try:
+        # 初始未授权
+        st = await agent_auth_status(plugin)
+        assert st["authorized"] is False and st["login"]["status"] == "idle"
+
+        fake = _FakeAgentAuth()
+        plugin.agent_auth = fake
+        ok, msg, data = await start_agent_auth(plugin)
+        assert ok is True and "授权链接" in msg
+        assert data["browser_url"].endswith("user_code=uc_1")
+        assert data["input_code"] == "ic_1"
+        assert data["qr_svg"].startswith("<svg")
+        # 二维码 SVG 不含令牌/密钥之类内容，仅编码授权链接
+        assert data["browser_url"] in data["qr_svg"] or "<svg" in data["qr_svg"]
+
+        st2 = await agent_auth_status(plugin)
+        assert st2["login"]["status"] == "pending"
+        assert st2["login"]["browser_url"] == data["browser_url"]
+
+        # status 聚合中也带 agent_mail 摘要
+        full = await build_status(plugin)
+        assert full["agent_mail"]["login"]["status"] == "pending"
+
+        ok2, msg2, data2 = await logout_agent_auth(plugin)
+        assert ok2 is True and "解除" in msg2
+        assert fake.logged_out is True and data2["authorized"] is False
+
+        # 未初始化 agent_auth 的插件也能优雅降级
+        plugin.agent_auth = None
+        st3 = await agent_auth_status(plugin)
+        assert st3["authorized"] is False and st3["login"]["status"] == "idle"
+        ok3, msg3, _ = await start_agent_auth(plugin)
+        assert ok3 is False and "未初始化" in msg3
+        ok4, msg4, _ = await logout_agent_auth(plugin)
+        assert ok4 is False and "未初始化" in msg4
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_agent_redirect_page(monkeypatch, tmp_path):
+    plugin, _ctx = make_plugin(monkeypatch, tmp_path)
+    await plugin.initialize()
+    try:
+        plugin.agent_auth = _FakeAgentAuth()
+        resp = await agent_redirect_page(plugin)
+        assert resp.status_code == 302
+        assert resp.headers["location"].endswith("user_code=uc_1")
+
+        plugin.agent_auth = None
+        resp2 = await agent_redirect_page(plugin)
+        assert resp2.status_code == 500
     finally:
         await plugin.terminate()
 

@@ -71,6 +71,7 @@ async def test_configured_group_and_commands_registered():
         "sc_config",
         "sc_setup",
         "sc_rule",
+        "sc_agent",
         "on_any_message",
         "ios_shortcuts_get_config",
         "ios_shortcuts_set_config",
@@ -137,6 +138,124 @@ async def test_sc_contract_and_doctor(make_plugin):
         assert "v***@example.com" in doctor2 and "viewer@example.com" not in doctor2
     finally:
         await p.terminate()
+
+
+class _FakeAgentAuth:
+    """插件内 /sc agent 命令测试用的假授权对象。"""
+
+    def __init__(self) -> None:
+        self.authorized = False
+        self.pending = "idle"
+        self.logged_out = False
+
+    def status(self):
+        pending_box = self.pending == "pending"
+        return {
+            "authorized": self.authorized,
+            "email": "carplaybot@agent.qq.com" if self.authorized else None,
+            "alias_id": "alias_1" if self.authorized else None,
+            "expires_at": "2026-12-28T00:00:00Z" if self.authorized else None,
+            "expires_ts": None,
+            "login": {
+                "status": self.pending,
+                "browser_url": (
+                    "https://agent.qq.com/page/oauth?oauth_type=device&user_code=uc_cmd"
+                    if pending_box
+                    else ""
+                ),
+                "input_code": "ic_cmd" if pending_box else "",
+                "expires_in": 600 if pending_box else 0,
+                "expires_at": None,
+                "error": "",
+            },
+        }
+
+    async def start_login(self):
+        self.pending = "pending"
+        return {
+            "status": "pending",
+            "browser_url": "https://agent.qq.com/page/oauth?oauth_type=device&user_code=uc_cmd",
+            "input_code": "ic_cmd",
+            "expires_in": 600,
+            "expires_at": "2026-12-28T00:10:00Z",
+        }
+
+    async def get_primary_alias(self, force=False):
+        return {
+            "alias_id": "alias_1",
+            "email": "carplaybot@agent.qq.com",
+            "name": "carplaybot",
+        }
+
+    async def logout(self):
+        self.logged_out = True
+        self.authorized = False
+        self.pending = "idle"
+
+    async def close(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_sc_agent_command(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        fake = _FakeAgentAuth()
+        p.agent_auth = fake
+
+        denied = "\n".join(
+            await collect(p.sc_agent(FakeEvent("", sender_id="u1"), "login"))
+        )
+        assert "仅管理员" in denied
+
+        login = "\n".join(await collect(p.sc_agent(ADMIN, "login")))
+        assert "user_code=uc_cmd" in login and "ic_cmd" in login
+
+        pending = "\n".join(await collect(p.sc_agent(ADMIN, "status")))
+        assert "未授权" in pending and "uc_cmd" in pending
+
+        fake.authorized = True
+        fake.pending = "idle"
+        authed = "\n".join(await collect(p.sc_agent(ADMIN, "status")))
+        assert "已授权" in authed and "carplaybot@agent.qq.com" in authed
+
+        out = "\n".join(await collect(p.sc_agent(ADMIN, "logout")))
+        assert "已解除" in out and fake.logged_out is True
+
+        bad = "\n".join(await collect(p.sc_agent(ADMIN, "what")))
+        assert "用法" in bad
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_setup_wizard_agently_skips_credentials_and_enables(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from astrbot_plugin_ios_shortcuts.services import agent_mail_auth as ama
+
+    monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / "data"))
+    ama.reset_agent_mail_auth_instances()
+    p = IosShortcutsPlugin(
+        SimpleNamespace(), make_config(channels__mail_provider="none")
+    )
+    await p.initialize()
+    try:
+        admin_ev = FakeEvent("", sender_id="admin-1", admin=True)
+        await collect(p.sc_setup(admin_ev))
+        reply = await p.wizard.handle("testplat:admin-1", "4")
+        assert reply is not None
+        assert "QQ Agent 邮箱" in reply and "插件内 OAuth" in reply
+        assert "/sc agent login" in reply
+        assert p.cfg.get("channels.mail_provider") == "agently"
+        assert "email" in p.cfg.get_list("channels.enabled", [])
+        assert p.wizard.sessions["testplat:admin-1"]["step"] == "ask_test"
+    finally:
+        await p.terminate()
+        ama.reset_agent_mail_auth_instances()
 
 
 @pytest.mark.asyncio

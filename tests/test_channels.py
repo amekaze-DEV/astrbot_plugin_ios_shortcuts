@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import sys
 import types
-from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from astrbot_plugin_ios_shortcuts.channels import (
     ChannelError,
@@ -22,6 +22,7 @@ from astrbot_plugin_ios_shortcuts.channels import (
     render_email_html,
 )
 from astrbot_plugin_ios_shortcuts.channels.base import classify_exception
+from astrbot_plugin_ios_shortcuts.services.agent_mail_auth import AgentMailAuthError
 
 from tests.conftest import FakeChannel, make_config, sample_intent
 
@@ -314,139 +315,126 @@ async def test_mail_tencent_requires_template_and_sends_template_data(monkeypatc
     assert "高德地图" in data["subject"]
 
 
-# ---------------- QQ Agent 邮箱（agently-cli 子进程通道） ----------------
+# ---------------- QQ Agent 邮箱（插件内 OAuth + HTTP 直连通道） ----------------
 
 
-def _fake_cli(tmp_path: Path) -> Path:
-    cli = tmp_path / "agently-cli"
-    cli.write_text("#!/bin/sh\n", encoding="utf-8")
-    return cli
+class _FakeResp:
+    def __init__(self, status_code=200, body=None, text=""):
+        self.status_code = status_code
+        self._body = body
+        self.content = b"x" if body is not None or text else b""
+        self.text = (
+            text
+            if text
+            else (json.dumps(body, ensure_ascii=False) if body is not None else "")
+        )
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no json body")
+        return self._body
+
+
+class _FakeAgentAuth:
+    def __init__(
+        self,
+        *,
+        authorized=True,
+        pending=False,
+        email="carplaybot@agent.qq.com",
+        alias_id="alias_test_1",
+        resp=None,
+        exc=None,
+    ):
+        self.authorized = authorized
+        self.pending = pending
+        self.email = email
+        self.alias_id = alias_id
+        self.resp = resp if resp is not None else _FakeResp(200, {"queued": True})
+        self.exc = exc
+        self.calls = []
+
+    def status(self):
+        return {
+            "authorized": self.authorized,
+            "email": self.email if self.authorized else None,
+            "alias_id": self.alias_id if self.authorized else None,
+            "expires_at": None,
+            "expires_ts": None,
+            "login": {
+                "status": "pending" if self.pending else "idle",
+                "browser_url": (
+                    "https://agent.qq.com/page/oauth?oauth_type=device&user_code=uc_x"
+                    if self.pending
+                    else ""
+                ),
+                "input_code": "ic_123456" if self.pending else "",
+                "expires_in": 600 if self.pending else 0,
+                "expires_at": None,
+                "error": "",
+            },
+        }
+
+    async def get_primary_alias(self, *, force=False):
+        if not self.authorized:
+            raise AgentMailAuthError("QQ Agent 邮箱尚未授权", kind="auth")
+        return {"alias_id": self.alias_id, "email": self.email, "name": "carplaybot"}
+
+    async def api_request(self, method, path, *, json_body=None, timeout=None):
+        self.calls.append(
+            {
+                "method": method,
+                "path": path,
+                "json_body": json_body,
+                "timeout": timeout,
+            }
+        )
+        if self.exc is not None:
+            raise self.exc
+        return self.resp
 
 
 @pytest.mark.asyncio
-async def test_mail_agently_send_builds_html_and_parses_success(monkeypatch, tmp_path):
-    cli = _fake_cli(tmp_path)
-    channel = MailAgentlyChannel({"cli_path": str(cli), "timeout_seconds": 18})
-    calls = []
-
-    async def fake_run(exe, args, *, timeout, cwd=None):
-        calls.append(
-            {
-                "exe": exe,
-                "args": list(args),
-                "timeout": timeout,
-                "cwd": cwd,
-                "body": (Path(cwd) / "body.html").read_text(encoding="utf-8"),
-            }
-        )
-        return (
-            0,
-            json.dumps({"ok": True, "data": {"queued": True, "message_id": "msg_123"}}),
-            "",
-        )
-
-    monkeypatch.setattr(channel, "_run_cli", fake_run)
+async def test_mail_agently_send_posts_html_to_api_and_success():
+    auth = _FakeAgentAuth(
+        resp=_FakeResp(200, {"queued": True, "message_id": "msg_123"})
+    )
+    channel = MailAgentlyChannel({"timeout_seconds": 18}, auth=auth)
     res = await channel.send("me@example.com", make_msg())
     assert res.ok is True and res.provider_msg_id == "msg_123"
-    call = calls[0]
-    assert call["exe"] == str(cli)
+    call = auth.calls[0]
+    assert call["method"] == "POST"
+    assert call["path"] == "/v1/aliases/alias_test_1/messages/send"
     assert call["timeout"] == 18.0
-    args = call["args"]
-    assert args[:2] == ["message", "+send"]
-    assert args[args.index("--to") + 1] == "me@example.com"
-    assert args[args.index("--body-file") + 1] == "./body.html"
-    assert args[args.index("--body-format") + 1] == "html"
-    assert "--confirmed" in args
-    assert "高德地图" in args[args.index("--subject") + 1]
-    # 写入 body.html 的 HTML 为精简正文：同一行「导航到 URL」
-    assert SAMPLE_URL.replace("&", "&amp;") in call["body"]
-    assert "导航到 <a href=" in call["body"]
+    payload = call["json_body"]
+    assert payload["to"] == [{"email": "me@example.com"}]
+    assert payload["body_format"] == "HTML"
+    assert payload["skip_confirmation"] is True
+    assert "高德地图" in payload["subject"]
+    assert SAMPLE_URL.replace("&", "&amp;") in payload["body"]
+    assert "导航到 <a href=" in payload["body"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "rc, out, err, expected_kind, expected_retryable",
+    "status_code, body, text, expected_kind, expected_retryable",
     [
-        (
-            3,
-            json.dumps(
-                {
-                    "ok": False,
-                    "error": {"type": "auth", "message": "authorization required"},
-                }
-            ),
-            "",
-            "auth",
-            False,
-        ),
-        (
-            7,
-            json.dumps(
-                {
-                    "ok": False,
-                    "error": {"type": "rate_limit", "message": "too many requests"},
-                }
-            ),
-            "",
-            "rate_limit",
-            True,
-        ),
-        (
-            1,
-            json.dumps(
-                {"ok": False, "error": {"type": "server_error", "message": "internal"}}
-            ),
-            "",
-            "network",
-            True,
-        ),
-        (
-            2,
-            json.dumps(
-                {
-                    "ok": False,
-                    "error": {"type": "invalid_request", "message": "bad recipient"},
-                }
-            ),
-            "",
-            "config",
-            False,
-        ),
-        (
-            6,
-            json.dumps(
-                {"ok": False, "error": {"type": "rejected", "message": "blacklisted"}}
-            ),
-            "",
-            "unknown",
-            False,
-        ),
-        (
-            0,
-            json.dumps(
-                {
-                    "ok": True,
-                    "data": {
-                        "confirmation_required": True,
-                        "confirmation_token": "ctk_x",
-                    },
-                }
-            ),
-            "",
-            "config",
-            False,
-        ),
+        (401, {"error": {"message": "invalid token"}}, "", "auth", False),
+        (403, {"message": "forbidden"}, "", "auth", False),
+        (429, {"message": "rate limit exceeded"}, "", "rate_limit", True),
+        (500, {"message": "internal error"}, "", "network", True),
+        (400, {"message": "bad recipient"}, "", "config", False),
+        (422, {"message": "invalid parameter"}, "", "config", False),
+        (418, {"message": "teapot"}, "", "unknown", False),
+        (200, {"queued": False}, "", "unknown", False),
+        (502, None, "Bad Gateway", "network", True),
     ],
 )
 async def test_mail_agently_error_mapping(
-    monkeypatch, tmp_path, rc, out, err, expected_kind, expected_retryable
+    status_code, body, text, expected_kind, expected_retryable
 ):
-    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
-
-    async def fake_run(exe, args, *, timeout, cwd=None):
-        return rc, out, err
-
-    monkeypatch.setattr(channel, "_run_cli", fake_run)
+    auth = _FakeAgentAuth(resp=_FakeResp(status_code, body, text))
+    channel = MailAgentlyChannel({}, auth=auth)
     res = await channel.send("me@example.com", make_msg())
     assert res.ok is False
     assert res.error_kind == expected_kind
@@ -455,76 +443,43 @@ async def test_mail_agently_error_mapping(
 
 
 @pytest.mark.asyncio
-async def test_mail_agently_timeout_and_missing_cli(monkeypatch, tmp_path):
-    missing = MailAgentlyChannel({"cli_path": str(tmp_path / "no-such-cli")})
-    ok, msg = await missing.health_check()
-    assert ok is False and "agently-cli" in msg
-    res = await missing.send("me@example.com", make_msg())
-    assert res.ok is False and res.error_kind == "config"
-
-    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
-
-    async def boom(exe, args, *, timeout, cwd=None):
-        raise TimeoutError
-
-    monkeypatch.setattr(channel, "_run_cli", boom)
-    timed = await channel.send("me@example.com", make_msg())
-    assert timed.ok is False
-    assert timed.error_kind == "network" and timed.retryable is True
-
-
-@pytest.mark.asyncio
-async def test_mail_agently_health_check_reads_auth_status(monkeypatch, tmp_path):
-    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
-    seen = {}
-
-    async def fake_run(exe, args, *, timeout, cwd=None):
-        seen["args"] = list(args)
-        return (
-            0,
-            json.dumps(
-                {"ok": True, "data": {"logged_in": True, "status": "logged_in"}}
-            ),
-            "",
-        )
-
-    monkeypatch.setattr(channel, "_run_cli", fake_run)
+async def test_mail_agently_unauthorized_and_network_errors():
+    # 未授权：health_check 提示授权方式；send 返回 auth 错误且不发请求
+    unauth = _FakeAgentAuth(authorized=False)
+    channel = MailAgentlyChannel({}, auth=unauth)
     ok, msg = await channel.health_check()
-    assert ok is True and "已授权" in msg
-    assert seen["args"] == ["auth", "status"]
+    assert ok is False and "未授权" in msg and "agent login" in msg
+    res = await channel.send("me@example.com", make_msg())
+    assert res.ok is False and res.error_kind == "auth" and res.retryable is False
+    assert unauth.calls == []
 
-    async def unauthed(exe, args, *, timeout, cwd=None):
-        return (
-            0,
-            json.dumps(
-                {"ok": True, "data": {"logged_in": False, "status": "not_logged_in"}}
-            ),
-            "",
-        )
+    # 等待授权确认中
+    pending = _FakeAgentAuth(authorized=False, pending=True)
+    ok2, msg2 = await MailAgentlyChannel({}, auth=pending).health_check()
+    assert ok2 is False and "等待授权确认" in msg2
 
-    monkeypatch.setattr(channel, "_run_cli", unauthed)
-    ok2, msg2 = await channel.health_check()
-    assert ok2 is False and "auth login" in msg2
+    # 传输层超时 → network 可重试
+    timed = _FakeAgentAuth(exc=httpx.TimeoutException("timeout"))
+    res_t = await MailAgentlyChannel({}, auth=timed).send("me@example.com", make_msg())
+    assert res_t.ok is False
+    assert res_t.error_kind == "network" and res_t.retryable is True
+
+    # AgentMailAuthError 透传分类
+    net_err = _FakeAgentAuth(
+        exc=AgentMailAuthError("Agent 邮箱网络异常", kind="network", retryable=True)
+    )
+    res_n = await MailAgentlyChannel({}, auth=net_err).send(
+        "me@example.com", make_msg()
+    )
+    assert res_n.ok is False
+    assert res_n.error_kind == "network" and res_n.retryable is True
 
 
 @pytest.mark.asyncio
-async def test_mail_agently_real_subprocess_roundtrip(tmp_path):
-    cli = tmp_path / "agently-cli"
-    cli.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "message" ]; then\n'
-        '  printf \'%s\' \'{"ok":true,"data":{"queued":true}}\'\n'
-        "  exit 0\n"
-        "fi\n"
-        'printf \'%s\' \'{"ok":true,"data":{"logged_in":true,"status":"logged_in"}}\'\n',
-        encoding="utf-8",
-    )
-    cli.chmod(0o755)
-    channel = MailAgentlyChannel({"cli_path": str(cli), "timeout_seconds": 10})
-    ok, _msg = await channel.health_check()
-    assert ok is True
-    res = await channel.send("me@example.com", make_msg())
-    assert res.ok is True and res.provider_msg_id is None
+async def test_mail_agently_health_check_authorized():
+    auth = _FakeAgentAuth(authorized=True, email="carplaybot@agent.qq.com")
+    ok, msg = await MailAgentlyChannel({}, auth=auth).health_check()
+    assert ok is True and "已授权" in msg and "carplaybot@agent.qq.com" in msg
 
 
 def test_build_channels_agently_provider():

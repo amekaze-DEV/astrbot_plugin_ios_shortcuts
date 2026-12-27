@@ -1,2 +1,3 @@
 httpx>=0.27
 aiosmtplib>=3.0
+qrcode>=7.4

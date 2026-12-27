@@ -1,5 +1,6 @@
 """services 包：配置管理、持久化、绑定、投递调度、消息调度、向导与自检。"""
 
+from .agent_mail_auth import AgentMailAuth, AgentMailAuthError, get_agent_mail_auth
 from .binder import (
     Binder,
     BindError,
@@ -22,6 +23,8 @@ from .store import JsonStore
 from .wizard import SetupWizard
 
 __all__ = [
+    "AgentMailAuth",
+    "AgentMailAuthError",
     "BindError",
     "Binder",
     "Binding",
@@ -40,6 +43,7 @@ __all__ = [
     "SetupWizard",
     "build_doctor_report",
     "flatten_schema",
+    "get_agent_mail_auth",
     "load_schema",
     "normalize_email",
 ]

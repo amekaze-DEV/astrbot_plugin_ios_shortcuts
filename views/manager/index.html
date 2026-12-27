@@ -101,6 +101,9 @@
   .result { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 12px; }
   .links { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
   .links div { word-break: break-all; margin-bottom: 4px; }
+  .qr { flex: 0 0 auto; }
+  .qr svg { width: 168px; height: 168px; background: #fff; padding: 8px; border-radius: 10px; display: block; }
+  .qr:empty { display: none; }
   pre {
     background: var(--bg);
     border: 1px solid var(--border);
@@ -196,7 +199,7 @@
           <select id="q-mail">
             <option value="aliyun">阿里云 DirectMail</option>
             <option value="tencent">腾讯云 SES</option>
-            <option value="agently">QQ Agent 邮箱（agently-cli）</option>
+            <option value="agently">QQ Agent 邮箱（agent.qq.com）</option>
             <option value="smtp">通用 SMTP</option>
             <option value="none">不使用</option>
           </select>
@@ -240,6 +243,32 @@
           <button id="btn-test" class="btn" type="button">发送测试</button>
         </div>
         <p id="test-result" class="muted" style="margin-top: 8px"></p>
+      </div>
+    </section>
+
+    <section class="card span2">
+      <h2>Agent 邮箱授权 <span class="tag" id="agent-tag">…</span></h2>
+      <p class="section-hint">QQ Agent 邮箱（agent.qq.com，如 carplaybot@agent.qq.com）在插件内完成 OAuth 设备码授权：点「授权 Agent 邮箱」后展示授权链接与二维码，用手机扫码或复制链接到浏览器打开并在腾讯页面确认；插件后台自动轮询并保存令牌（插件数据目录、自动刷新），无需安装 agently-cli。</p>
+      <div id="agent-status" class="muted">加载中…</div>
+      <div id="agent-login" class="hidden" style="margin-top: 12px">
+        <div class="inline" style="align-items: flex-start; gap: 16px">
+          <div id="agent-qr" class="qr"></div>
+          <div class="grow" style="flex: 1 1 320px; min-width: 0">
+            <div class="field">
+              <label for="agent-url">授权链接（浏览器打开后按腾讯页面提示完成微信扫码/确认）</label>
+              <textarea id="agent-url" class="url" readonly></textarea>
+            </div>
+            <div class="inline" style="margin-bottom: 6px">
+              <button id="btn-agent-copy" class="btn sm" type="button">复制授权链接</button>
+              <span id="agent-code" class="muted"></span>
+            </div>
+            <p id="agent-hint" class="muted" style="margin: 0"></p>
+          </div>
+        </div>
+      </div>
+      <div class="inline" style="margin-top: 10px">
+        <button id="btn-agent-start" class="btn primary" type="button">授权 Agent 邮箱</button>
+        <button id="btn-agent-logout" class="btn" type="button">解除授权</button>
       </div>
     </section>
 
@@ -438,6 +467,7 @@
     renderRules(data.rules || []);
     renderBindings(data.bindings || []);
     renderAlerts(data.alerts || []);
+    renderAgent(data.agent_mail || {});
     $("config-json").textContent = JSON.stringify(data.config || {}, null, 2);
   }
 
@@ -584,8 +614,150 @@
     }
   }
 
+  // ---------- Agent 邮箱（agent.qq.com）OAuth 授权 ----------
+  var agentState = { timer: null, qrFor: "", qrSvg: "" };
+
+  function stopAgentPolling() {
+    if (agentState.timer) { clearInterval(agentState.timer); agentState.timer = null; }
+  }
+
+  function renderAgent(info) {
+    var box = $("agent-status");
+    if (!box) return;
+    var tag = $("agent-tag");
+    var login = (info && info.login) || {};
+    var authorized = !!(info && info.authorized);
+    var pending = login.status === "pending";
+    if (authorized) {
+      tag.textContent = "已授权";
+      tag.className = "pill ok";
+      box.innerHTML = "✅ 已授权：<strong>" + esc(info.email || "（别名获取中）") + "</strong>"
+        + (info.expires_at ? " · 令牌有效期至 " + esc(info.expires_at) : "")
+        + " · 过期前自动刷新";
+    } else if (pending) {
+      tag.textContent = "等待授权";
+      tag.className = "pill warn";
+      box.innerHTML = "⏳ 等待在腾讯页面完成授权确认（链接有效期至 " + esc(login.expires_at || "—") + "），本页会自动刷新状态。";
+    } else {
+      tag.textContent = "未授权";
+      tag.className = "pill warn";
+      box.innerHTML = "⚠️ 未授权：点下方「授权 Agent 邮箱」生成授权链接/二维码"
+        + (login.status === "expired" ? "（上次授权链接已过期，请重新获取）" : "")
+        + (login.error && login.status !== "expired" ? "（" + esc(login.error) + "）" : "");
+    }
+    var pendingBox = $("agent-login");
+    if (pending && login.browser_url) {
+      pendingBox.classList.remove("hidden");
+      if ($("agent-url").value !== login.browser_url) {
+        $("agent-url").value = login.browser_url;
+      }
+      if (agentState.qrFor === login.browser_url && agentState.qrSvg && !$("agent-qr").firstChild) {
+        $("agent-qr").innerHTML = agentState.qrSvg;
+      }
+      $("agent-code").textContent = login.input_code ? "备用输入码：" + login.input_code : "";
+      $("agent-hint").textContent = (agentState.qrFor === login.browser_url && agentState.qrSvg)
+        ? "用手机扫码（或复制授权链接到浏览器打开），在腾讯页面确认授权；完成后本页自动变为“已授权”。"
+        : "复制上方授权链接到浏览器打开，在腾讯页面确认授权；完成后本页自动变为“已授权”。";
+    } else {
+      pendingBox.classList.add("hidden");
+    }
+    if (!pending) stopAgentPolling();
+  }
+
+  async function refreshAgent(silent) {
+    try {
+      var info = await bridge.apiGet("agent_auth/status");
+      renderAgent(info || {});
+      if (!silent) toast("已刷新 Agent 邮箱状态", "ok");
+      return info || {};
+    } catch (err) {
+      if (!silent) toast("获取 Agent 邮箱状态失败：" + errMessage(err), "err");
+      return null;
+    }
+  }
+
+  function ensureAgentPolling() {
+    if (agentState.timer) return;
+    agentState.timer = setInterval(async function () {
+      var info = await refreshAgent(true);
+      var status = info && info.login && info.login.status;
+      if (status !== "pending") {
+        stopAgentPolling();
+        if (info && info.authorized) {
+          agentState.qrFor = "";
+          agentState.qrSvg = "";
+          $("agent-qr").innerHTML = "";
+          toast("Agent 邮箱授权成功：" + (info.email || ""), "ok");
+          await refresh(true);
+        } else if (status === "expired" || status === "error" || status === "denied") {
+          toast("Agent 邮箱授权未完成：" + ((info && info.login && info.login.error) || status), "err");
+        }
+      }
+    }, 2000);
+  }
+
+  async function startAgentAuth() {
+    var btn = $("btn-agent-start");
+    btn.disabled = true;
+    try {
+      var res = await bridge.apiPost("agent_auth/start", {});
+      agentState.qrFor = res.browser_url || "";
+      agentState.qrSvg = res.qr_svg || "";
+      $("agent-qr").innerHTML = agentState.qrSvg;
+      renderAgent({
+        authorized: false,
+        login: {
+          status: "pending",
+          browser_url: res.browser_url || "",
+          input_code: res.input_code || "",
+          expires_in: res.expires_in || 0,
+          expires_at: res.expires_at || "",
+          error: ""
+        }
+      });
+      ensureAgentPolling();
+      toast("已生成授权链接，请扫码或打开链接完成授权", "ok");
+    } catch (err) {
+      toast("发起 Agent 邮箱授权失败：" + errMessage(err), "err");
+      await refreshAgent(true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function logoutAgentAuth() {
+    var btn = $("btn-agent-logout");
+    btn.disabled = true;
+    try {
+      await bridge.apiPost("agent_auth/logout", {});
+      stopAgentPolling();
+      agentState.qrFor = "";
+      agentState.qrSvg = "";
+      $("agent-qr").innerHTML = "";
+      toast("已解除 Agent 邮箱授权", "ok");
+      await refreshAgent(true);
+      await refresh(true);
+    } catch (err) {
+      toast("解除授权失败：" + errMessage(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function bindEvents() {
     $("btn-refresh").addEventListener("click", function () { refresh(false); });
+    $("btn-agent-start").addEventListener("click", startAgentAuth);
+    $("btn-agent-logout").addEventListener("click", logoutAgentAuth);
+    $("btn-agent-copy").addEventListener("click", async function () {
+      var ta = $("agent-url");
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+        try { await navigator.clipboard.writeText(ta.value); ok = true; } catch (e2) { ok = false; }
+      }
+      toast(ok ? "已复制授权链接" : "复制失败，请手动全选复制", ok ? "ok" : "err");
+    });
     $("btn-save-quick").addEventListener("click", saveQuick);
     $("btn-save-adv").addEventListener("click", saveAdvanced);
     $("btn-parse").addEventListener("click", parsePreview);
