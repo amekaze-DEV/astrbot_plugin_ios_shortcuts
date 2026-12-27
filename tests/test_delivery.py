@@ -107,7 +107,7 @@ async def test_retry_with_backoff_and_same_dedup_key():
 async def test_non_retryable_does_not_retry_and_fails_over():
     email = FakeChannel(
         name="e",
-        provider="aliyun",
+        provider="primary_provider",
         kind="email",
         script=[
             SendResult(
@@ -135,7 +135,7 @@ async def test_non_retryable_does_not_retry_and_fails_over():
     assert len(backup.calls) == 1  # 故障转移到下一通道
     assert res.tried == ["email", "backup"]
     assert res.error_kind == "template"
-    assert "aliyun" in res.error and "backup_provider" in res.error
+    assert "primary_provider" in res.error and "backup_provider" in res.error
     assert sleeps == []
 
 
@@ -143,7 +143,7 @@ async def test_non_retryable_does_not_retry_and_fails_over():
 async def test_failover_to_backup_after_retries_and_provider_id():
     email = FakeChannel(
         name="e",
-        provider="aliyun",
+        provider="primary_provider",
         script=[
             SendResult(
                 ok=False, error="网络超时", error_kind="network", retryable=True
@@ -182,7 +182,7 @@ async def test_breaker_opens_skips_and_half_open_recovers():
 
     email = FakeChannel(
         name="e",
-        provider="aliyun",
+        provider="primary_provider",
         script=[
             SendResult(
                 ok=False, error="timeout", error_kind="network", retryable=False

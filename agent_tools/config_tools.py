@@ -40,8 +40,8 @@ def preview_change(cfg: ConfigManager, path: str, value: str) -> tuple[bool, str
     except ValueError as exc:
         return False, (
             f"❌ 配置校验失败：{exc}\n"
-            "可用路径示例：shortcut.name、shortcut.default_app、channels.mail_providers、"
-            "security.auto_trigger、advanced.http_timeout_seconds。"
+            "可用路径示例：navigation.name、navigation.default_app、mail.providers、"
+            "navigation.auto_trigger、mail.smtp.host。"
             "先用 ios_shortcuts_get_config 查询完整路径。"
         )
     msg = (
@@ -84,7 +84,7 @@ def binding_status_text(identity: str, binding: Binding | None) -> str:
     return (
         f"用户 {identity} 的绑定状态：\n"
         f"- 邮箱：{email}\n"
-        f"- 标签名覆盖：{binding.shortcut_name or '（使用全局 shortcut.name）'}\n"
+        f"- 标签名覆盖：{binding.shortcut_name or '（使用全局 navigation.name）'}\n"
         f"- 偏好：{prefs}"
     )
 

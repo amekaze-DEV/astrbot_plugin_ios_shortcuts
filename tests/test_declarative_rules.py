@@ -134,7 +134,7 @@ async def test_declarative_rules_from_config_and_reload():
     }
     # 混入一条非法规则：只加载合法规则，非法项进入校验错误
     cfg.set(
-        "advanced.declarative_rules",
+        "navigation.declarative_rules",
         json.dumps([spec, {"name": "bad", "pattern": "(("}], ensure_ascii=False),
     )
     assert len(cfg.declarative_rule_errors()) == 1
@@ -153,12 +153,12 @@ async def test_declarative_rules_from_config_and_reload():
         and intent.to.lat == pytest.approx(39.915)
     )
 
-    # 停用后热重载仍保持停用（由配置 advanced.disabled_rules 恢复）
+    # 停用后热重载仍保持停用（由配置 navigation.disabled_rules 恢复）
     registry.disable("cfg_demo")
-    cfg.set("advanced.disabled_rules", registry.disabled_names)
+    cfg.set("navigation.disabled_rules", registry.disabled_names)
     registry.reload()
     registry.set_declarative_rules(cfg.declarative_valid_specs())
-    registry.set_disabled(cfg.get_list("advanced.disabled_rules", []))
+    registry.set_disabled(cfg.get_list("navigation.disabled_rules", []))
     assert registry.get("cfg_demo").enabled is False
     assert registry.pick("https://m.demo.com/p?lat=39.915&lng=116.404&n=天安门") is None
 

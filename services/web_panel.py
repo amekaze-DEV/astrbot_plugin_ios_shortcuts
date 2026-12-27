@@ -158,15 +158,15 @@ async def build_status(plugin) -> dict[str, Any]:
             "name": PLUGIN_NAME,
             "version": PLUGIN_VERSION,
             "disabled": bool(plugin.disabled),
-            "shortcut_name": str(cfg.get("shortcut.name", "") or ""),
-            "default_app": str(cfg.get("shortcut.default_app", "auto") or "auto"),
-            "default_mode": str(cfg.get("shortcut.default_mode", "car") or "car"),
-            "auto_trigger": cfg.get_bool("security.auto_trigger", True),
-            "group_enabled": cfg.get_bool("security.group_enabled", False),
-            "group_require_at": cfg.get_bool("security.group_require_at", True),
+            "shortcut_name": str(cfg.get("navigation.name", "") or ""),
+            "default_app": str(cfg.get("navigation.default_app", "auto") or "auto"),
+            "default_mode": str(cfg.get("navigation.default_mode", "car") or "car"),
+            "auto_trigger": cfg.get_bool("navigation.auto_trigger", True),
+            "group_enabled": cfg.get_bool("navigation.group_enabled", False),
+            "group_require_at": cfg.get_bool("navigation.group_require_at", True),
             "mail_providers": cfg.mail_providers()
             if hasattr(cfg, "mail_providers")
-            else cfg.get_list("channels.mail_providers", []),
+            else cfg.get_list("mail.providers", []),
         },
         "issues": _issues(cfg),
         "channels": channels,
@@ -350,7 +350,7 @@ async def manage_rule(
                 plugin.registry.disable(name)
         except KeyError as exc:
             return False, str(exc), {}
-        plugin.cfg.set("advanced.disabled_rules", plugin.registry.disabled_names)
+        plugin.cfg.set("navigation.disabled_rules", plugin.registry.disabled_names)
         try:
             await plugin.cfg.save()
         except Exception as exc:  # noqa: BLE001

@@ -194,7 +194,7 @@ async def test_multiple_identities_can_bind_same_email(tmp_path):
 
 def test_contact_supports_prefixed_email_channel_kind():
     contact = Contact(identity="u1", email="me@example.com")
-    for kind in ("email", "email:aliyun", "email:agently"):
+    for kind in ("email", "email:agently", "email:smtp"):
         assert contact.target(kind) == "me@example.com"
         assert "me@example.com" not in contact.describe(kind)
     assert contact.target("sms") is None

@@ -67,15 +67,41 @@ def test_manager_page_html_exists_and_uses_bridge():
     # 必须引用 AstrBot 页面桥接 SDK（服务端会注入 asset_token）
     assert "/api/plugin/page/bridge-sdk.js" in html
     assert "AstrBotPluginView" in html
+    # 插件改名 CarPlay助手
+    assert "<title>CarPlay助手 · 管理台</title>" in html
+    assert "CarPlay助手 · 管理台" in html
     # 调用的后端 endpoint 与 web_panel 注册的路由一致
-    for ep in ("status", "config", "parse", "test", "rule"):
+    for ep in ("status", "config", "parse", "test", "rule", "bindings"):
         assert f'"{ep}"' in html
     # Agent 邮箱授权卡片：发起/查询/解除授权与二维码容器
     for ep in ("agent_auth/start", "agent_auth/status", "agent_auth/logout"):
         assert f'"{ep}"' in html
     assert "Agent 邮箱授权" in html and "agent-qr" in html
+    # 模块顺序：邮件服务在前，导航模块在后；卡片统一单列布局
+    assert html.index('id="module-mail"') < html.index('id="module-navigation"')
+    assert html.index('id="card-mail-providers"') < html.index('id="module-navigation"')
+    assert "grid-template-columns: minmax(0, 1fr)" in html
+    assert "span2" not in html
+    # 邮件服务设置：SMTP 表单 / 发送限制 / 导航设置
+    for marker in (
+        'id="btn-save-smtp"',
+        'id="btn-save-limits"',
+        'id="btn-save-nav"',
+        'id="card-smtp"',
+        'id="card-nav"',
+        "mail.smtp.host",
+        "navigation.name",
+        "mail.providers",
+    ):
+        assert marker in html, f"页面缺少: {marker}"
+    # 已移除：高级配置窗口、阿里云 DirectMail、腾讯云 SES
+    assert "高级配置" not in html
+    assert "config-json" not in html and "btn-save-adv" not in html
+    for removed in ("阿里云", "腾讯云", "DirectMail", "aliyun", "tencent"):
+        assert removed not in html, f"页面仍残留: {removed}"
     # 页面不应包含任何内置密钥/联系方式示例值
     assert "super-secret-value" not in html
+    assert "smtp-secret-value" not in html
 
 
 # ---------------- 路由注册 ----------------
@@ -143,12 +169,12 @@ async def test_build_status_masks_sensitive_fields(monkeypatch, tmp_path):
         assert data["plugin"]["disabled"] is False
         assert data["plugin"]["shortcut_name"] == "地图直达"
         assert data["issues"] == []
-        assert data["plugin"]["mail_providers"] == ["aliyun"]
-        assert data["channel_order"] == ["email:aliyun"]
+        assert data["plugin"]["mail_providers"] == ["agently"]
+        assert data["channel_order"] == ["email:agently"]
         assert any(
             c["kind"] == "email"
-            and c["key"] == "email:aliyun"
-            and c["provider"] == "aliyun"
+            and c["key"] == "email:agently"
+            and c["provider"] == "agently"
             and c["priority"] == 1
             for c in data["channels"]
         )
@@ -157,15 +183,18 @@ async def test_build_status_masks_sensitive_fields(monkeypatch, tmp_path):
         assert data["alerts"] and "熔断" in data["alerts"][0]["message"]
         assert data["agent_mail"]["authorized"] is False
         assert data["agent_mail"]["login"]["status"] == "idle"
+        # 配置为模块化结构（mail 在前，navigation 在后）
+        assert list(data["config"].keys()) == [
+            "mail",
+            "navigation",
+            "security",
+            "advanced",
+        ]
         # 脱敏：任何明文密钥/完整邮箱都不允许出现在状态 JSON 中
         dumped = json.dumps(data, ensure_ascii=False)
-        for raw in (
-            "super-secret-value",
-            "tencent-secret-value",
-            "noreply@example.com",
-        ):
+        for raw in ("super-secret-value", "smtp-secret-value"):
             assert raw not in dumped
-        assert data["config"]["channels"]["mail_aliyun"]["access_key_secret"] == "***"
+        assert data["config"]["mail"]["smtp"]["password"] == "***"
     finally:
         await plugin.terminate()
 
@@ -198,11 +227,11 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
     await plugin.initialize()
     try:
         ok, msg, data = await apply_config_updates(
-            plugin, {"path": "shortcut.name", "value": "回家导航"}
+            plugin, {"path": "navigation.name", "value": "回家导航"}
         )
         assert ok is True and "已保存 1 项" in msg
-        assert data["updated"] == ["shortcut.name"]
-        assert plugin.cfg.get("shortcut.name") == "回家导航"
+        assert data["updated"] == ["navigation.name"]
+        assert plugin.cfg.get("navigation.name") == "回家导航"
         assert data["disabled"] is False
 
         # 批量修改
@@ -211,32 +240,82 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
             {
                 "updates": {
                     "security.daily_limit": 50,
-                    "security.auto_trigger": False,
-                    "shortcut.default_mode": "walk",
+                    "navigation.auto_trigger": False,
+                    "navigation.default_mode": "walk",
                 }
             },
         )
         assert ok is True
         assert set(data["updated"]) == {
             "security.daily_limit",
-            "security.auto_trigger",
-            "shortcut.default_mode",
+            "navigation.auto_trigger",
+            "navigation.default_mode",
         }
         assert plugin.cfg.get("security.daily_limit") == 50
-        assert plugin.cfg.get("security.auto_trigger") is False
-        assert plugin.cfg.get("shortcut.default_mode") == "walk"
+        assert plugin.cfg.get("navigation.auto_trigger") is False
+        assert plugin.cfg.get("navigation.default_mode") == "walk"
 
         # 未知路径 / 非法值 / 缺少参数
         assert (await apply_config_updates(plugin, {"path": "no.such", "value": 1}))[
             0
         ] is False
         ok, msg, data = await apply_config_updates(
-            plugin, {"path": "channels.mail_providers", "value": "gmail"}
+            plugin, {"path": "mail.providers", "value": "gmail"}
         )
         assert ok is False and "可选" in msg
-        assert plugin.cfg.get_list("channels.mail_providers", []) == ["aliyun"]
+        assert plugin.cfg.get_list("mail.providers", []) == ["agently"]
         assert (await apply_config_updates(plugin, {}))[0] is False
         assert (await apply_config_updates(plugin, {"updates": {}}))[0] is False
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_save_smtp_form_and_navigation_settings(monkeypatch, tmp_path):
+    plugin, _ctx = make_plugin(monkeypatch, tmp_path)
+    await plugin.initialize()
+    try:
+        # SMTP 表单整批提交：密码回显 *** 保持不变，其余字段写入
+        ok, msg, data = await apply_config_updates(
+            plugin,
+            {
+                "updates": {
+                    "mail.smtp.host": "smtp.qq.com",
+                    "mail.smtp.port": 465,
+                    "mail.smtp.security": "ssl",
+                    "mail.smtp.username": "bot@qq.com",
+                    "mail.smtp.password": "***",
+                    "mail.smtp.from_addr": "bot@qq.com",
+                    "mail.smtp.from_name": "CarPlay助手",
+                }
+            },
+        )
+        assert ok is True and "保持不变" in msg
+        assert data["skipped"] == ["mail.smtp.password"]
+        assert plugin.cfg.get("mail.smtp.host") == "smtp.qq.com"
+        assert plugin.cfg.get("mail.smtp.password") == "smtp-secret-value"
+        # 导航设置 + 发送限制
+        ok, _msg, data = await apply_config_updates(
+            plugin,
+            {
+                "updates": {
+                    "navigation.name": "回家导航",
+                    "navigation.default_app": "amap",
+                    "navigation.default_mode": "walk",
+                    "navigation.auto_trigger": False,
+                    "navigation.group_enabled": True,
+                    "security.daily_limit": 80,
+                    "security.cooldown_seconds": 3,
+                }
+            },
+        )
+        assert ok is True and data["disabled"] is False
+        st = await build_status(plugin)
+        assert st["plugin"]["shortcut_name"] == "回家导航"
+        assert st["plugin"]["default_app"] == "amap"
+        assert st["plugin"]["default_mode"] == "walk"
+        assert st["plugin"]["auto_trigger"] is False
+        assert st["plugin"]["group_enabled"] is True
     finally:
         await plugin.terminate()
 
@@ -251,14 +330,14 @@ async def test_apply_config_is_atomic_and_keeps_masked_secrets(monkeypatch, tmp_
             plugin,
             {
                 "updates": {
-                    "shortcut.name": "不应生效",
-                    "channels.mail_providers": "gmail",
+                    "navigation.name": "不应生效",
+                    "mail.providers": "gmail",
                 }
             },
         )
         assert ok is False
-        assert plugin.cfg.get("shortcut.name") == "地图直达"
-        assert plugin.cfg.get_list("channels.mail_providers", []) == ["aliyun"]
+        assert plugin.cfg.get("navigation.name") == "地图直达"
+        assert plugin.cfg.get_list("mail.providers", []) == ["agently"]
 
         # 范围类业务校验在写入后由 validate() 报告：保存成功但 issues 指出具体字段并进入禁用态
         ok, _msg, data = await apply_config_updates(
@@ -276,45 +355,37 @@ async def test_apply_config_is_atomic_and_keeps_masked_secrets(monkeypatch, tmp_
             plugin,
             {
                 "updates": {
-                    "channels.mail_aliyun.access_key_secret": "***",
-                    "shortcut.name": "新名字",
+                    "mail.smtp.password": "***",
+                    "navigation.name": "新名字",
                 }
             },
         )
         assert ok is True and "保持不变" in msg
-        assert data["skipped"] == ["channels.mail_aliyun.access_key_secret"]
-        assert data["updated"] == ["shortcut.name"]
-        assert (
-            plugin.cfg.get("channels.mail_aliyun.access_key_secret")
-            == "super-secret-value"
-        )
+        assert data["skipped"] == ["mail.smtp.password"]
+        assert data["updated"] == ["navigation.name"]
+        assert plugin.cfg.get("mail.smtp.password") == "smtp-secret-value"
 
         # 提交真实新密钥：写入成功，但返回的状态里仍为 ***
         ok, _msg, data = await apply_config_updates(
             plugin,
             {
-                "path": "channels.mail_aliyun.access_key_secret",
+                "path": "mail.smtp.password",
                 "value": "brand-new-secret",
             },
         )
         assert ok is True
-        assert (
-            plugin.cfg.get("channels.mail_aliyun.access_key_secret")
-            == "brand-new-secret"
-        )
+        assert plugin.cfg.get("mail.smtp.password") == "brand-new-secret"
         status = await build_status(plugin)
-        assert status["config"]["channels"]["mail_aliyun"]["access_key_secret"] == "***"
+        assert status["config"]["mail"]["smtp"]["password"] == "***"
         assert "brand-new-secret" not in json.dumps(status, ensure_ascii=False)
 
-        # 会把配置改坏（清空必填项）→ 保存成功但 issues 返回错误并进入禁用态
+        # 会把配置改坏（只启用不完整的 smtp）→ 保存成功但 issues 返回错误并进入禁用态
         ok, _msg, data = await apply_config_updates(
-            plugin, {"path": "channels.mail_aliyun.account_name", "value": ""}
+            plugin, {"path": "mail.providers", "value": ["smtp"]}
         )
         assert ok is True
         assert data["disabled"] is True
-        assert any(
-            i["path"] == "channels.mail_aliyun.account_name" for i in data["issues"]
-        )
+        assert any(i["path"] == "mail.smtp.host" for i in data["issues"])
     finally:
         await plugin.terminate()
 
@@ -504,7 +575,7 @@ async def test_manage_rule_actions(monkeypatch, tmp_path):
         ok, msg, data = await manage_rule(plugin, {"action": "disable", "name": "amap"})
         assert ok is True and "停用" in msg
         assert plugin.registry.get("amap").enabled is False
-        assert plugin.cfg.get_list("advanced.disabled_rules", []) == ["amap"]
+        assert plugin.cfg.get_list("navigation.disabled_rules", []) == ["amap"]
         amap_info = next(r for r in data["rules"] if r["name"] == "amap")
         assert amap_info["enabled"] is False
         assert (
@@ -515,7 +586,7 @@ async def test_manage_rule_actions(monkeypatch, tmp_path):
         ok, msg, _data = await manage_rule(plugin, {"action": "enable", "name": "amap"})
         assert ok is True and "启用" in msg
         assert plugin.registry.get("amap").enabled is True
-        assert plugin.cfg.get_list("advanced.disabled_rules", []) == []
+        assert plugin.cfg.get_list("navigation.disabled_rules", []) == []
 
         ok, msg, data = await manage_rule(plugin, {"action": "reload"})
         assert ok is True and "重载" in msg
@@ -590,33 +661,33 @@ async def test_multi_mail_providers_order_and_auto_fallback(monkeypatch, tmp_pat
     plugin, _ctx = make_plugin(
         monkeypatch,
         tmp_path,
-        config=make_config(channels__mail_providers=["agently", "aliyun"]),
+        config=make_config(mail__providers=["agently", "smtp"]),
     )
     await plugin.initialize()
     try:
-        assert list(plugin.channels) == ["email:agently", "email:aliyun"]
-        assert plugin.delivery.order == ["email:agently", "email:aliyun"]
+        assert list(plugin.channels) == ["email:agently", "email:smtp"]
+        assert plugin.delivery.order == ["email:agently", "email:smtp"]
         data = await build_status(plugin)
-        assert data["channel_order"] == ["email:agently", "email:aliyun"]
+        assert data["channel_order"] == ["email:agently", "email:smtp"]
         assert [c["priority"] for c in data["channels"]] == [1, 2]
-        assert data["plugin"]["mail_providers"] == ["agently", "aliyun"]
+        assert data["plugin"]["mail_providers"] == ["agently", "smtp"]
 
-        # 首选 agently 返回不可重试错误（如凭证失效/功能不可用），自动降级到备用 aliyun
+        # 首选 agently 返回不可重试错误（如凭证失效/功能不可用），自动降级到备用 smtp
         primary = FakeChannel(
             provider="agently",
             script=[SendResult(ok=False, error="Agent 邮箱未授权", error_kind="auth")],
         )
-        backup = FakeChannel(provider="aliyun")
+        backup = FakeChannel(provider="smtp")
         plugin.channels["email:agently"] = primary
-        plugin.channels["email:aliyun"] = backup
+        plugin.channels["email:smtp"] = backup
         plugin.delivery._channels = plugin.channels
         ok, _msg, res = await send_test(
             plugin, {"kind": "email", "target": "me@example.com"}, "admin"
         )
         assert ok is True and res["ok"] is True
-        assert res["provider"] == "aliyun"
-        assert res["channel"] == "email:aliyun"
-        assert res["tried"] == ["email:agently", "email:aliyun"]
+        assert res["provider"] == "smtp"
+        assert res["channel"] == "email:smtp"
+        assert res["tried"] == ["email:agently", "email:smtp"]
         assert len(primary.calls) == 1 and len(backup.calls) == 1
 
         # 统计按服务商分别累计：主失败 1、备成功 1；时间戳为可读的墙上时间（非 1970）
@@ -624,27 +695,27 @@ async def test_multi_mail_providers_order_and_auto_fallback(monkeypatch, tmp_pat
         by_key = {c["key"]: c for c in st["channels"]}
         assert by_key["email:agently"]["failures"] == 1
         assert by_key["email:agently"]["success"] == 0
-        assert by_key["email:aliyun"]["success"] == 1
-        assert by_key["email:aliyun"]["failures"] == 0
-        assert by_key["email:aliyun"]["last_success_ts"] > 1_700_000_000
-        assert by_key["email:aliyun"]["last_success_at"].startswith("20")
+        assert by_key["email:smtp"]["success"] == 1
+        assert by_key["email:smtp"]["failures"] == 0
+        assert by_key["email:smtp"]["last_success_ts"] > 1_700_000_000
+        assert by_key["email:smtp"]["last_success_at"].startswith("20")
         assert by_key["email:agently"]["last_failure_at"].startswith("20")
 
         # 重载配置（after_config_change 重建 DeliveryService）后仍保留累计统计
         await plugin.after_config_change()
         st2 = await build_status(plugin)
-        assert [c["key"] for c in st2["channels"]] == ["email:agently", "email:aliyun"]
+        assert [c["key"] for c in st2["channels"]] == ["email:agently", "email:smtp"]
         # 重建后的通道为真实通道，但统计按 key 继承
         assert st2["channels"][1]["success"] == 1
         assert st2["channels"][0]["failures"] == 1
 
-        # 手动调整优先级：把 aliyun 提到前面 → 投递顺序随之变化
+        # 手动调整优先级：把 smtp 提到前面 → 投递顺序随之变化
         ok, _msg, cfg_data = await apply_config_updates(
-            plugin, {"path": "channels.mail_providers", "value": ["aliyun", "agently"]}
+            plugin, {"path": "mail.providers", "value": ["smtp", "agently"]}
         )
-        assert ok is True and cfg_data["updated"] == ["channels.mail_providers"]
-        assert list(plugin.channels) == ["email:aliyun", "email:agently"]
-        assert plugin.delivery.order == ["email:aliyun", "email:agently"]
+        assert ok is True and cfg_data["updated"] == ["mail.providers"]
+        assert list(plugin.channels) == ["email:smtp", "email:agently"]
+        assert plugin.delivery.order == ["email:smtp", "email:agently"]
     finally:
         await plugin.terminate()
 

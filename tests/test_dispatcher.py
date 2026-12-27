@@ -66,7 +66,7 @@ class Rig:
         self.resolver = resolver or FakeResolver()
         self.delivery = DeliveryService(
             {"email": self.channel},
-            self.cfg.get_list("channels.enabled", ["email"]),
+            ["email"],
             limiter=RateLimiter(
                 daily_limit=200,
                 user_daily_limit=30,
@@ -192,7 +192,7 @@ async def test_handle_text_short_link_failure_reports_error(tmp_path):
 
 @pytest.mark.asyncio
 async def test_auto_trigger_disabled_blocks_send(tmp_path):
-    rig = Rig(tmp_path, config=make_config(security__auto_trigger=False))
+    rig = Rig(tmp_path, config=make_config(navigation__auto_trigger=False))
     await rig.bind()
     out = await rig.dispatcher.handle_text(
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
@@ -204,7 +204,7 @@ async def test_auto_trigger_disabled_blocks_send(tmp_path):
 
 @pytest.mark.asyncio
 async def test_group_chat_restrictions(tmp_path):
-    rig = Rig(tmp_path, config=make_config(security__group_enabled=False))
+    rig = Rig(tmp_path, config=make_config(navigation__group_enabled=False))
     await rig.bind()
     # 群聊关闭：静默
     assert (
@@ -217,7 +217,7 @@ async def test_group_chat_restrictions(tmp_path):
     rig2 = Rig(
         tmp_path / "g",
         config=make_config(
-            security__group_enabled=True, security__group_require_at=True
+            navigation__group_enabled=True, navigation__group_require_at=True
         ),
     )
     await rig2.bind()
@@ -336,11 +336,11 @@ async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
 
 @pytest.mark.asyncio
 async def test_default_app_config_applies_to_auto_intent(tmp_path):
-    rig = Rig(tmp_path, config=make_config(shortcut__default_app="baidu"))
+    rig = Rig(tmp_path, config=make_config(navigation__default_app="baidu"))
     await rig.bind()
     # 声明式规则产出 app=auto，应按 default_app 填充为 baidu
     rig.cfg.set(
-        "advanced.declarative_rules",
+        "navigation.declarative_rules",
         '[{"name": "demo", "pattern": "demo://p\\\\?lat=(?P<to_lat>-?\\\\d+\\\\.\\\\d+)&lng=(?P<to_lng>-?\\\\d+\\\\.\\\\d+)", "app": "auto", "type": "loc", "sys": "gcj02"}]',
     )
     rig.registry.set_declarative_rules(rig.cfg.declarative_valid_specs())

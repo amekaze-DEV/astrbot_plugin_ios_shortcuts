@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,8 +54,8 @@ async def test_initialize_builds_components(make_plugin):
     await p.initialize()
     try:
         assert p.disabled is False
-        assert "email:aliyun" in p.channels
-        assert p.channels["email:aliyun"].provider == "aliyun"
+        assert "email:agently" in p.channels
+        assert p.channels["email:agently"].provider == "agently"
         assert p.dispatcher is not None and p.delivery is not None
         names = {r.name for r in p.registry.all()}
         assert {"amap", "baidu", "qqmap"} <= names
@@ -109,7 +108,7 @@ async def test_sc_parse_command_preview(make_plugin):
         assert "其他地图 App：" in text and "baidumap://map/marker?" in text
         assert "30.247000,120.149000 [gcj02]" in text
         # 只预览不发送
-        assert p.channels["email:aliyun"].__class__.__name__ != "FakeChannel"
+        assert p.channels["email:agently"].__class__.__name__ != "FakeChannel"
 
         bad = await collect(p.sc_parse(ev, "完全无关的文字"))
         assert any("未匹配或解析失败" in t for t in bad)
@@ -247,17 +246,16 @@ async def test_setup_wizard_agently_skips_credentials_and_enables(
 
     monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / "data"))
     ama.reset_agent_mail_auth_instances()
-    p = IosShortcutsPlugin(SimpleNamespace(), make_config(channels__mail_providers=[]))
+    p = IosShortcutsPlugin(SimpleNamespace(), make_config(mail__providers=[]))
     await p.initialize()
     try:
         admin_ev = FakeEvent("", sender_id="admin-1", admin=True)
         await collect(p.sc_setup(admin_ev))
-        reply = await p.wizard.handle("testplat:admin-1", "4")
+        reply = await p.wizard.handle("testplat:admin-1", "1")
         assert reply is not None
         assert "QQ Agent 邮箱" in reply and "插件内 OAuth" in reply
         assert "/sc agent login" in reply
-        assert p.cfg.get_list("channels.mail_providers", []) == ["agently"]
-        assert "email" in p.cfg.get_list("channels.enabled", [])
+        assert p.cfg.get_list("mail.providers", []) == ["agently"]
         assert p.wizard.sessions["testplat:admin-1"]["step"] == "ask_test"
     finally:
         await p.terminate()
@@ -278,30 +276,24 @@ async def test_sc_config_admin_only_and_masking(make_plugin):
         assert "***" in shown
         assert "地图直达" in shown
 
-        got = "\n".join(
-            await collect(
-                p.sc_config(ADMIN, "get channels.mail_aliyun.access_key_secret")
-            )
-        )
-        assert '"***"' in got and "super-secret-value" not in got
+        got = "\n".join(await collect(p.sc_config(ADMIN, "get mail.smtp.password")))
+        assert '"***"' in got and "smtp-secret-value" not in got
 
         unknown = "\n".join(await collect(p.sc_config(ADMIN, "get no.such.path")))
         assert "未知配置项" in unknown
 
         updated = "\n".join(
-            await collect(p.sc_config(ADMIN, "set shortcut.name 回家导航"))
+            await collect(p.sc_config(ADMIN, "set navigation.name 回家导航"))
         )
-        assert "✅" in updated and p.cfg.get("shortcut.name") == "回家导航"
+        assert "✅" in updated and p.cfg.get("navigation.name") == "回家导航"
 
         bad_val = "\n".join(
-            await collect(p.sc_config(ADMIN, "set channels.mail_providers gmail"))
+            await collect(p.sc_config(ADMIN, "set mail.providers gmail"))
         )
-        assert "❌" in bad_val and p.cfg.get_list("channels.mail_providers", []) == [
-            "aliyun"
-        ]
+        assert "❌" in bad_val and p.cfg.get_list("mail.providers", []) == ["agently"]
 
-        reset = "\n".join(await collect(p.sc_config(ADMIN, "unset shortcut.name")))
-        assert "地图直达" in reset and p.cfg.get("shortcut.name") == "地图直达"
+        reset = "\n".join(await collect(p.sc_config(ADMIN, "unset navigation.name")))
+        assert "地图直达" in reset and p.cfg.get("navigation.name") == "地图直达"
 
         usage = "\n".join(await collect(p.sc_config(ADMIN, "")))
         assert "用法" in usage
@@ -325,7 +317,7 @@ async def test_sc_rule_management(make_plugin):
         disabled = "\n".join(await collect(p.sc_rule(ADMIN, "disable amap")))
         assert "已停用" in disabled
         assert p.registry.get("amap").enabled is False
-        assert "amap" in p.cfg.get_list("advanced.disabled_rules", [])
+        assert "amap" in p.cfg.get_list("navigation.disabled_rules", [])
         assert (
             p.registry.pick("https://uri.amap.com/marker?position=120.149,30.247")
             is None
@@ -466,22 +458,29 @@ async def test_listener_ignores_commands_and_unrelated_and_group(make_plugin):
 
 
 @pytest.mark.asyncio
-async def test_listener_missing_sdk_gives_hint_not_crash(make_plugin, monkeypatch):
+async def test_listener_send_failure_reports_error_not_crash(make_plugin):
+    from astrbot_plugin_ios_shortcuts.channels.base import SendResult
+
     p = make_plugin()
     await p.initialize()
     try:
         await bind_email(p)
-        for name in (
-            "alibabacloud_dm20151123.client",
-            "alibabacloud_dm20151123.models",
-            "alibabacloud_tea_openapi.models",
-        ):
-            monkeypatch.setitem(sys.modules, name, None)
+        swap_email_channel(
+            p,
+            script=[
+                SendResult(
+                    ok=False,
+                    error="upstream 503 unavailable",
+                    error_kind="network",
+                    retryable=False,
+                )
+            ],
+        )
         ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
         out = await collect(p.on_any_message(ev))
         text = "\n".join(out)
         assert "解析成功但发送失败" in text
-        assert "pip install alibabacloud-dm20151123" in text
+        assert "upstream 503 unavailable" in text
         assert ev.stopped is True
         # 插件仍存活，未崩溃
         assert p.dispatcher is not None
@@ -491,7 +490,7 @@ async def test_listener_missing_sdk_gives_hint_not_crash(make_plugin, monkeypatc
 
 @pytest.mark.asyncio
 async def test_disabled_state_on_bad_config_still_loads_and_parses(make_plugin):
-    bad = make_config(channels__mail_aliyun__account_name="")
+    bad = make_config(mail__providers=["smtp"])
     p = make_plugin(bad)
     await p.initialize()
     try:
@@ -533,12 +532,12 @@ async def test_initialize_exception_is_isolated(make_plugin, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_setup_wizard_smtp_flow(make_plugin):
-    p = make_plugin(make_config(channels__mail_providers=[]))
+    p = make_plugin(make_config(mail__providers=[]))
     await p.initialize()
     try:
         admin_ev = lambda text: FakeEvent(text, sender_id="admin-1")
         started = "\n".join(await collect(p.sc_setup(admin_ev(""))))
-        assert "配置向导" in started and "选择邮件通道" in started
+        assert "配置向导" in started and "选择邮件服务商" in started
 
         async def reply(text: str) -> str:
             ev = admin_ev(text)
@@ -546,7 +545,7 @@ async def test_setup_wizard_smtp_flow(make_plugin):
             assert ev.stopped is True
             return "\n".join(out)
 
-        assert "SMTP 服务器地址" in await reply("3")
+        assert "SMTP 服务器地址" in await reply("2")
         assert "SMTP 端口" in await reply("smtp.example.com")
         assert "加密方式" in await reply("587")
         assert "SMTP 用户名" in await reply("starttls")
@@ -559,12 +558,12 @@ async def test_setup_wizard_smtp_flow(make_plugin):
         done = await reply("n")
         assert "配置向导完成" in done
 
-        assert p.cfg.get_list("channels.mail_providers", []) == ["smtp"]
-        assert p.cfg.get("channels.smtp.host") == "smtp.example.com"
-        assert p.cfg.get("channels.smtp.port") == 587
-        assert p.cfg.get("channels.smtp.security") == "starttls"
-        assert p.cfg.get("channels.smtp.from_addr") == "bot@example.com"
-        assert p.cfg.get("security.auto_trigger") is False
+        assert p.cfg.get_list("mail.providers", []) == ["smtp"]
+        assert p.cfg.get("mail.smtp.host") == "smtp.example.com"
+        assert p.cfg.get("mail.smtp.port") == 587
+        assert p.cfg.get("mail.smtp.security") == "starttls"
+        assert p.cfg.get("mail.smtp.from_addr") == "bot@example.com"
+        assert p.cfg.get("navigation.auto_trigger") is False
         assert p.channels["email:smtp"].provider == "smtp"
         assert p.wizard.has_session("testplat:admin-1") is False
     finally:

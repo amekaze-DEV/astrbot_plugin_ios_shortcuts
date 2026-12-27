@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>地图直达 · 管理台</title>
+<title>CarPlay助手 · 管理台</title>
 <style>
   :root {
     --bg: var(--astrbot-color-background, #f5f6f8);
@@ -38,7 +38,11 @@
   html[data-theme="dark"] .pill.warn { color: #f5c26b; }
   html[data-theme="dark"] .pill.err { color: #ff8a80; }
   html[data-theme="dark"] .pill.info { color: #7cc4ec; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  /* 卡片统一单列布局 */
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .module-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 8px 2px -2px; }
+  .module-title:first-child { margin-top: 0; }
+  .module-title strong { font-size: 17px; font-weight: 700; }
   .card {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -47,8 +51,6 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
     min-width: 0;
   }
-  .span2 { grid-column: 1 / -1; }
-  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } .span2 { grid-column: auto; } }
   .banner { border: 1px solid rgba(217, 48, 37, .35); background: rgba(217, 48, 37, .08); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; }
   .banner ul { margin: 6px 0 0 18px; padding: 0; }
   .banner.warn { border-color: rgba(180, 100, 0, .35); background: rgba(180, 100, 0, .10); }
@@ -104,16 +106,6 @@
   .qr { flex: 0 0 auto; }
   .qr svg { width: 168px; height: 168px; background: #fff; padding: 8px; border-radius: 10px; display: block; }
   .qr:empty { display: none; }
-  pre {
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px;
-    overflow: auto;
-    max-height: 300px;
-    font-size: 12px;
-    margin: 8px 0 0;
-  }
   .toast {
     position: fixed;
     right: 18px;
@@ -141,7 +133,7 @@
 <div id="app">
   <header class="topbar">
     <div>
-      <h1>地图直达 · 管理台</h1>
+      <h1>CarPlay助手 · 管理台</h1>
       <p id="subtitle" class="muted">正在加载插件状态…</p>
     </div>
     <div class="top-actions">
@@ -153,68 +145,15 @@
   <div id="banner" class="banner hidden"></div>
 
   <main class="grid">
-    <section class="card span2">
-      <h2>解析预览 <span class="tag">不发送，仅预览</span></h2>
-      <p class="section-hint">粘贴高德 / 百度 / 腾讯地图分享链接或文本，查看统一 Intent 与三家地图 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://）。</p>
-      <div class="field">
-        <textarea id="parse-input" placeholder="例如：高德地图 导航到灵隐寺 120.149,30.247&#10;或 https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"></textarea>
-      </div>
-      <div class="inline">
-        <button id="btn-parse" class="btn primary" type="button">解析预览</button>
-        <button id="btn-parse-clear" class="btn" type="button">清空</button>
-      </div>
-      <div id="parse-result" class="result hidden"></div>
-    </section>
+    <!-- ==================== 模块：邮件服务 ==================== -->
+    <div class="module-title" id="module-mail">
+      <strong>邮件服务</strong>
+      <span class="muted">服务商优先级、发信凭证、通道状态与收件人</span>
+    </div>
 
-    <section class="card">
-      <h2>快速配置</h2>
-      <p class="section-hint">修改常用项并立即校验、热重载；密钥与凭证请在右下角「高级配置」填写。</p>
-      <div class="row">
-        <div class="field">
-          <label for="q-name">标签名（邮件主题前缀，如 [地图直达]）</label>
-          <input id="q-name" type="text" maxlength="64" />
-        </div>
-        <div class="field">
-          <label for="q-mode">默认出行方式</label>
-          <select id="q-mode">
-            <option value="car">驾车</option>
-            <option value="walk">步行</option>
-            <option value="ride">骑行</option>
-            <option value="bus">公交</option>
-          </select>
-        </div>
-      </div>
-      <div class="row">
-        <div class="field">
-          <label for="q-app">默认地图 App</label>
-          <select id="q-app">
-            <option value="auto">自动</option>
-            <option value="amap">高德</option>
-            <option value="baidu">百度</option>
-            <option value="qqmap">腾讯</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="q-daily">每日发送上限</label>
-          <input id="q-daily" type="number" min="0" />
-        </div>
-      </div>
-      <div class="row">
-        <div class="field">
-          <label for="q-cooldown">单用户冷却（秒）</label>
-          <input id="q-cooldown" type="number" min="0" />
-        </div>
-      </div>
-      <div class="inline" style="margin-bottom: 8px">
-        <label class="check"><input id="q-auto" type="checkbox" /> 自动触发发送</label>
-        <label class="check"><input id="q-group" type="checkbox" /> 响应群聊消息</label>
-      </div>
-      <button id="btn-save-quick" class="btn primary" type="button">保存快速配置</button>
-    </section>
-
-    <section class="card">
+    <section class="card" id="card-mail-providers">
       <h2>邮件服务商 <span class="tag">按优先级自动降级</span></h2>
-      <p class="section-hint">可同时启用多个邮箱服务商：勾选后按列表从上到下依次尝试，高优先级发送失败/熔断时自动改用下一个备用。凭证在下方「高级配置」填写；QQ Agent 邮箱可先在「Agent 邮箱授权」完成授权。</p>
+      <p class="section-hint">可同时启用多个邮箱服务商：勾选后按列表从上到下依次尝试，高优先级发送失败/熔断时自动改用下一个备用。SMTP 凭证在下方「SMTP 配置」填写；QQ Agent 邮箱在「Agent 邮箱授权」完成授权。</p>
       <div id="mail-providers"></div>
       <div class="inline" style="margin-top: 10px">
         <button id="btn-save-mail" class="btn primary" type="button">保存优先级</button>
@@ -222,33 +161,55 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2>通道状态</h2>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>优先级</th><th>类型</th><th>服务商</th><th>自检</th><th>熔断</th><th>成功 / 失败</th><th>最近成功</th><th>最近失败</th></tr>
-          </thead>
-          <tbody id="channels-body"></tbody>
-        </table>
-      </div>
-      <div id="channels-empty" class="empty hidden">未构建任何投递通道（可在上方「邮件服务商」勾选服务商并在高级配置填写凭证）。</div>
-      <div class="result">
-        <h2 style="margin-bottom: 8px">发送测试消息</h2>
-        <div class="inline">
-          <select id="t-kind" style="width: 108px; flex: 0 0 auto">
-            <option value="email">邮件</option>
-          </select>
-          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱" />
-          <button id="btn-test" class="btn" type="button">发送测试</button>
+    <section class="card" id="card-smtp">
+      <h2>SMTP 配置 <span class="tag">通用 SMTP 服务商凭证</span></h2>
+      <p class="section-hint">启用「通用 SMTP」服务商时填写。密码/授权码回显为 <code>***</code>，保持不变则不会被覆盖。</p>
+      <div class="row">
+        <div class="field">
+          <label for="m-host">SMTP 服务器</label>
+          <input id="m-host" type="text" placeholder="smtp.qq.com" />
         </div>
-        <p id="test-result" class="muted" style="margin-top: 8px"></p>
+        <div class="field">
+          <label for="m-port">端口</label>
+          <input id="m-port" type="number" min="1" max="65535" placeholder="465" />
+        </div>
       </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-security">加密方式</label>
+          <select id="m-security">
+            <option value="ssl">SSL（465）</option>
+            <option value="starttls">STARTTLS（587）</option>
+            <option value="none">不加密</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="m-from-addr">发件人邮箱</label>
+          <input id="m-from-addr" type="text" placeholder="name@example.com" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-username">用户名</label>
+          <input id="m-username" type="text" placeholder="通常与发件人邮箱相同" />
+        </div>
+        <div class="field">
+          <label for="m-password">密码 / 授权码（回显 ***）</label>
+          <input id="m-password" type="password" autocomplete="new-password" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-from-name">发件人昵称</label>
+          <input id="m-from-name" type="text" maxlength="64" />
+        </div>
+      </div>
+      <button id="btn-save-smtp" class="btn primary" type="button">保存 SMTP 配置</button>
     </section>
 
-    <section class="card span2">
+    <section class="card" id="card-agent">
       <h2>Agent 邮箱授权 <span class="tag" id="agent-tag">…</span></h2>
-      <p class="section-hint">QQ Agent 邮箱（agent.qq.com，如 carplaybot@agent.qq.com）在插件内完成 OAuth 设备码授权：点「授权 Agent 邮箱」后展示授权链接与二维码，用手机扫码或复制链接到浏览器打开并在腾讯页面确认；插件后台自动轮询并保存令牌（插件数据目录、自动刷新），无需安装 agently-cli。</p>
+      <p class="section-hint">QQ Agent 邮箱（agent.qq.com，如 carplaybot@agent.qq.com）在插件内完成 OAuth 设备码授权：点「授权 Agent 邮箱」后展示授权链接与二维码，用手机扫码或复制链接到浏览器打开并在腾讯页面确认；插件后台自动轮询并保存令牌（插件数据目录、自动刷新）。</p>
       <div id="agent-status" class="muted">加载中…</div>
       <div id="agent-login" class="hidden" style="margin-top: 12px">
         <div class="inline" style="align-items: flex-start; gap: 16px">
@@ -272,21 +233,47 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2>解析规则 <span class="tag" id="rules-count"></span></h2>
+    <section class="card" id="card-mail-limits">
+      <h2>邮件发送限制</h2>
+      <p class="section-hint">限制自动发送频率，防止误触发刷屏或超额。</p>
+      <div class="row">
+        <div class="field">
+          <label for="q-daily">每日发送上限</label>
+          <input id="q-daily" type="number" min="0" />
+        </div>
+        <div class="field">
+          <label for="q-cooldown">单用户冷却（秒）</label>
+          <input id="q-cooldown" type="number" min="0" />
+        </div>
+      </div>
+      <button id="btn-save-limits" class="btn primary" type="button">保存发送限制</button>
+    </section>
+
+    <section class="card" id="card-channels">
+      <h2>邮件通道状态</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>规则名</th><th>优先级</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody id="rules-body"></tbody>
+          <thead>
+            <tr><th>优先级</th><th>类型</th><th>服务商</th><th>自检</th><th>熔断</th><th>成功 / 失败</th><th>最近成功</th><th>最近失败</th></tr>
+          </thead>
+          <tbody id="channels-body"></tbody>
         </table>
       </div>
-      <div class="inline" style="margin-top: 10px">
-        <button id="btn-rule-reload" class="btn" type="button">热重载规则</button>
-        <span class="muted">新增 rules/*.py 或声明式规则后，点此或重启生效。</span>
+      <div id="channels-empty" class="empty hidden">未构建任何邮件通道（可在上方「邮件服务商」勾选服务商并填写对应凭证）。</div>
+      <div class="result">
+        <h2 style="margin-bottom: 8px">发送测试消息</h2>
+        <div class="inline">
+          <select id="t-kind" style="width: 108px; flex: 0 0 auto">
+            <option value="email">邮件</option>
+          </select>
+          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱" />
+          <button id="btn-test" class="btn" type="button">发送测试</button>
+        </div>
+        <p id="test-result" class="muted" style="margin-top: 8px"></p>
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="card-bindings">
       <h2>已绑定用户 <span class="tag" id="bindings-count"></span></h2>
       <div class="table-wrap">
         <table>
@@ -301,15 +288,73 @@
       </div>
     </section>
 
-    <section class="card span2">
-      <h2>高级配置 <span class="tag">敏感字段已脱敏</span></h2>
-      <p class="section-hint">填写任意配置路径（如 channels.mail_aliyun.access_key_id、channels.mail_aliyun.access_key_secret、channels.mail_aliyun.account_name、channels.smtp.host 等）。密钥字段回显为 <code>***</code>，提交 <code>***</code> 视为不修改。</p>
-      <div class="inline" style="margin-bottom: 10px">
-        <input id="adv-path" class="grow" type="text" placeholder="配置路径，例如 channels.mail_aliyun.access_key_id" />
-        <input id="adv-value" class="grow" type="text" placeholder="新值（布尔用 true/false，列表用逗号分隔或 JSON 数组）" />
-        <button id="btn-save-adv" class="btn primary" type="button">保存单项</button>
+    <!-- ==================== 模块：导航 ==================== -->
+    <div class="module-title" id="module-navigation">
+      <strong>导航</strong>
+      <span class="muted">地图分享解析、导航标签与解析规则</span>
+    </div>
+
+    <section class="card" id="card-nav">
+      <h2>导航设置</h2>
+      <p class="section-hint">控制导航标签（导航邮件主题前缀）、默认地图 App 与出行方式，以及收到地图分享时是否自动发送。</p>
+      <div class="row">
+        <div class="field">
+          <label for="q-name">标签名（导航邮件主题前缀，如 [地图直达]）</label>
+          <input id="q-name" type="text" maxlength="64" />
+        </div>
+        <div class="field">
+          <label for="q-app">默认地图 App</label>
+          <select id="q-app">
+            <option value="auto">自动</option>
+            <option value="amap">高德</option>
+            <option value="baidu">百度</option>
+            <option value="qqmap">腾讯</option>
+          </select>
+        </div>
       </div>
-      <pre id="config-json">加载中…</pre>
+      <div class="row">
+        <div class="field">
+          <label for="q-mode">默认出行方式</label>
+          <select id="q-mode">
+            <option value="car">驾车</option>
+            <option value="walk">步行</option>
+            <option value="ride">骑行</option>
+            <option value="bus">公交</option>
+          </select>
+        </div>
+      </div>
+      <div class="inline" style="margin-bottom: 10px">
+        <label class="check"><input id="q-auto" type="checkbox" /> 收到地图分享自动触发发送</label>
+        <label class="check"><input id="q-group" type="checkbox" /> 响应群聊消息</label>
+      </div>
+      <button id="btn-save-nav" class="btn primary" type="button">保存导航设置</button>
+    </section>
+
+    <section class="card" id="card-parse">
+      <h2>解析预览 <span class="tag">不发送，仅预览</span></h2>
+      <p class="section-hint">粘贴高德 / 百度 / 腾讯地图分享链接或文本，查看统一 Intent 与三家地图 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://）。</p>
+      <div class="field">
+        <textarea id="parse-input" placeholder="例如：高德地图 导航到灵隐寺 120.149,30.247&#10;或 https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"></textarea>
+      </div>
+      <div class="inline">
+        <button id="btn-parse" class="btn primary" type="button">解析预览</button>
+        <button id="btn-parse-clear" class="btn" type="button">清空</button>
+      </div>
+      <div id="parse-result" class="result hidden"></div>
+    </section>
+
+    <section class="card" id="card-rules">
+      <h2>解析规则 <span class="tag" id="rules-count"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>规则名</th><th>优先级</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="rules-body"></tbody>
+        </table>
+      </div>
+      <div class="inline" style="margin-top: 10px">
+        <button id="btn-rule-reload" class="btn" type="button">热重载规则</button>
+        <span class="muted">新增 rules/*.py 或声明式规则后，点此或重启生效。</span>
+      </div>
     </section>
   </main>
 </div>
@@ -352,12 +397,10 @@
   var KIND_LABEL = { email: "邮件" };
   var BREAKER_LABEL = { closed: "正常", open: "熔断中", half_open: "半开试探" };
   var MAIL_PROVIDER_LABEL = {
-    aliyun: "阿里云 DirectMail",
     agently: "QQ Agent 邮箱（agent.qq.com）",
-    tencent: "腾讯云 SES",
-    smtp: "通用 SMTP（SendCloud/企业邮箱等）"
+    smtp: "通用 SMTP（QQ 邮箱/企业邮箱等）"
   };
-  var MAIL_PROVIDER_DEFAULT_ORDER = ["aliyun", "agently", "tencent", "smtp"];
+  var MAIL_PROVIDER_DEFAULT_ORDER = ["agently", "smtp"];
 
   function providerLabel(key) { return MAIL_PROVIDER_LABEL[key] || key; }
 
@@ -413,12 +456,28 @@
     renderMailProviders(null);
   }
 
+  async function postConfig(btn, payload) {
+    btn.disabled = true;
+    try {
+      var res = await bridge.apiPost("config", payload);
+      var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
+      toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误，请检查横幅提示）" : ""), errs.length ? "err" : "ok");
+      await refresh(true);
+      return res;
+    } catch (err) {
+      toast("保存失败：" + errMessage(err), "err");
+      return null;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function saveMailProviders() {
     var btn = $("btn-save-mail");
     var value = (state.mailOrder || []).filter(function (k) { return !!state.mailEnabled[k]; });
     btn.disabled = true;
     try {
-      var res = await bridge.apiPost("config", { path: "channels.mail_providers", value: value });
+      var res = await bridge.apiPost("config", { path: "mail.providers", value: value });
       state.mailDirty = false;
       var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
       toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误，请检查横幅提示）" : (value.length ? "" : "（未启用任何邮件服务商）")), errs.length ? "err" : "ok");
@@ -428,6 +487,41 @@
     } finally {
       btn.disabled = false;
     }
+  }
+
+  async function saveSmtp() {
+    await postConfig($("btn-save-smtp"), {
+      updates: {
+        "mail.smtp.host": $("m-host").value.trim(),
+        "mail.smtp.port": Number($("m-port").value || 0),
+        "mail.smtp.security": $("m-security").value,
+        "mail.smtp.username": $("m-username").value.trim(),
+        "mail.smtp.password": $("m-password").value,
+        "mail.smtp.from_addr": $("m-from-addr").value.trim(),
+        "mail.smtp.from_name": $("m-from-name").value.trim()
+      }
+    });
+  }
+
+  async function saveLimits() {
+    await postConfig($("btn-save-limits"), {
+      updates: {
+        "security.daily_limit": Number($("q-daily").value || 0),
+        "security.cooldown_seconds": Number($("q-cooldown").value || 0)
+      }
+    });
+  }
+
+  async function saveNav() {
+    await postConfig($("btn-save-nav"), {
+      updates: {
+        "navigation.name": $("q-name").value.trim(),
+        "navigation.default_app": $("q-app").value,
+        "navigation.default_mode": $("q-mode").value,
+        "navigation.auto_trigger": $("q-auto").checked,
+        "navigation.group_enabled": $("q-group").checked
+      }
+    });
   }
 
   async function unbindUser(btn) {
@@ -456,26 +550,36 @@
     }
   }
 
-  function fillQuick(cfg, p) {
-    var sc = cfg.shortcut || {};
+  function fillForms(cfg, p) {
     var sec = cfg.security || {};
-    var ch = cfg.channels || {};
+    var nav = cfg.navigation || {};
+    var mail = cfg.mail || {};
+    var smtp = mail.smtp || {};
     function set(id, value) { var el = $(id); if (el && document.activeElement !== el) el.value = value === null || value === undefined ? "" : value; }
     function check(id, value) { var el = $(id); if (el && document.activeElement !== el) el.checked = !!value; }
-    set("q-name", sc.name || p.shortcut_name || "");
-    set("q-mode", p.default_mode || sc.default_mode || "car");
-    set("q-app", p.default_app || sc.default_app || "auto");
+    // 邮件服务：发送限制
     set("q-daily", sec.daily_limit);
     set("q-cooldown", sec.cooldown_seconds);
-    check("q-auto", sec.auto_trigger);
-    check("q-group", sec.group_enabled);
+    // 邮件服务：SMTP 凭证（密码字段回显 ***，保持不变则后端不会覆盖）
+    set("m-host", smtp.host || "");
+    set("m-port", smtp.port || 465);
+    set("m-security", smtp.security || "ssl");
+    set("m-username", smtp.username || "");
+    set("m-password", smtp.password || "");
+    set("m-from-addr", smtp.from_addr || "");
+    set("m-from-name", smtp.from_name || "CarPlay助手");
+    // 导航模块：导航设置
+    set("q-name", nav.name || p.shortcut_name || "");
+    set("q-mode", p.default_mode || nav.default_mode || "car");
+    set("q-app", p.default_app || nav.default_app || "auto");
+    check("q-auto", nav.auto_trigger);
+    check("q-group", nav.group_enabled);
   }
 
   function renderBanner(issues) {
     var el = $("banner");
     if (!issues || !issues.length) { el.className = "banner hidden"; el.innerHTML = ""; return; }
     var errors = issues.filter(function (i) { return i.level === "error"; });
-    var warns = issues.filter(function (i) { return i.level !== "error"; });
     el.className = "banner" + (errors.length ? "" : " warn");
     var html = "<strong>" + (errors.length ? "⚠️ 配置存在问题（" + errors.length + " 项错误）" : "ℹ️ 配置提醒") + "</strong><ul>";
     issues.forEach(function (i) {
@@ -564,21 +668,20 @@
     state.data = data;
     var p = data.plugin || {};
     var mailOrder = (p.mail_providers || []).map(providerLabel).join(" → ");
-    $("subtitle").textContent = "v" + (p.version || "") + " · 标签「" + (p.shortcut_name || "未命名") + "」 · 邮件优先级 " + (mailOrder || "未配置");
+    $("subtitle").textContent = "v" + (p.version || "") + " · 导航标签「" + (p.shortcut_name || "未命名") + "」 · 邮件优先级 " + (mailOrder || "未配置");
     if (p.disabled) {
       pill("禁用态（待补配置）", "warn");
     } else {
       pill("运行正常", "ok");
     }
     renderBanner(data.issues || []);
-    fillQuick(data.config || {}, p);
-    renderMailProviders(p.mail_providers || (data.config && data.config.channels && data.config.channels.mail_providers) || []);
+    fillForms(data.config || {}, p);
+    renderMailProviders(p.mail_providers || (data.config && data.config.mail && data.config.mail.providers) || []);
     renderChannels(data.channels || []);
     renderRules(data.rules || []);
     renderBindings(data.bindings || []);
     renderAlerts(data.alerts || []);
     renderAgent(data.agent_mail || {});
-    $("config-json").textContent = JSON.stringify(data.config || {}, null, 2);
   }
 
   async function refresh(silent) {
@@ -593,49 +696,6 @@
       toast("加载状态失败：" + errMessage(err), "err");
     } finally {
       state.refreshing = false;
-    }
-  }
-
-  async function saveQuick() {
-    var btn = $("btn-save-quick");
-    btn.disabled = true;
-    try {
-      var updates = {
-        "shortcut.name": $("q-name").value.trim(),
-        "shortcut.default_app": $("q-app").value,
-        "shortcut.default_mode": $("q-mode").value,
-        "security.auto_trigger": $("q-auto").checked,
-        "security.group_enabled": $("q-group").checked,
-        "security.daily_limit": Number($("q-daily").value || 0),
-        "security.cooldown_seconds": Number($("q-cooldown").value || 0)
-      };
-      var res = await bridge.apiPost("config", { updates: updates });
-      var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
-      toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误，请检查横幅提示）" : ""), errs.length ? "err" : "ok");
-      await refresh(true);
-    } catch (err) {
-      toast("保存失败：" + errMessage(err), "err");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function saveAdvanced() {
-    var path = $("adv-path").value.trim();
-    var value = $("adv-value").value;
-    if (!path) { toast("请填写配置路径", "err"); return; }
-    var btn = $("btn-save-adv");
-    btn.disabled = true;
-    try {
-      var res = await bridge.apiPost("config", { path: path, value: value });
-      var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
-      toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误）" : ""), errs.length ? "err" : "ok");
-      $("adv-value").value = "";
-      await refresh(true);
-    } catch (err) {
-      toast("保存失败：" + errMessage(err), "err");
-    } finally {
-      btn.disabled = false;
     }
   }
 
@@ -869,9 +929,10 @@
       }
       toast(ok ? "已复制授权链接" : "复制失败，请手动全选复制", ok ? "ok" : "err");
     });
-    $("btn-save-quick").addEventListener("click", saveQuick);
     $("btn-save-mail").addEventListener("click", saveMailProviders);
-    $("btn-save-adv").addEventListener("click", saveAdvanced);
+    $("btn-save-smtp").addEventListener("click", saveSmtp);
+    $("btn-save-limits").addEventListener("click", saveLimits);
+    $("btn-save-nav").addEventListener("click", saveNav);
     $("btn-parse").addEventListener("click", parsePreview);
     $("btn-parse-clear").addEventListener("click", function () {
       $("parse-input").value = "";

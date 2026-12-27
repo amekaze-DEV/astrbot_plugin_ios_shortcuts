@@ -1,10 +1,16 @@
-"""AstrBot 插件 astrbot_plugin_ios_shortcuts 入口。
+"""AstrBot 插件 astrbot_plugin_ios_shortcuts（CarPlay助手）入口。
 
 职责：
     - 注册 /sc 指令组（setup / config / bind / confirm / parse / test / doctor / contract / rule / agent）
-    - 自动监听消息：解析高德/百度/腾讯地图分享 → 生成对应地图 App 的 iOS 功能 URL（Deep Link）→ 投递到绑定邮箱
+    - 自动监听消息：导航模块解析地图分享 → 生成 iOS 导航 URL（Deep Link）→ 邮件服务模块发送到绑定邮箱
     - 注册 LLM 工具（Agent 配置助手）
     - 生命周期管理（initialize / terminate）
+
+代码分层：
+    - services/navigation.py  导航模块：地址解析与导航邮件内容构建
+    - services/mail_service.py 邮件服务：通用邮件发送（验证码/测试/任意邮件）
+    - services/dispatcher.py 编排层：串联导航解析与邮件发送
+    - channels/ 邮件通道实现（QQ Agent 邮箱 / 通用 SMTP）
 """
 
 from __future__ import annotations
@@ -66,7 +72,7 @@ def _chunks(text: str, size: int = 1800) -> list[str]:
 
 
 class IosShortcutsPlugin(Star):
-    """iOS 地图直达 URL 拼接器插件（iosamap:// / baidumap:// / qqmap://）。"""
+    """CarPlay助手插件：解析地图分享为 iOS 导航 URL（iosamap:// / baidumap:// / qqmap://）并通过邮件发送。"""
 
     def __init__(self, context: Context, config=None) -> None:
         try:
@@ -153,7 +159,9 @@ class IosShortcutsPlugin(Star):
 
     def _apply_disabled_rules(self) -> None:
         try:
-            self.registry.set_disabled(self.cfg.get_list("advanced.disabled_rules", []))
+            self.registry.set_disabled(
+                self.cfg.get_list("navigation.disabled_rules", [])
+            )
         except Exception as exc:  # noqa: BLE001
             self._log.warning("停用规则加载失败：%s", redact_text(str(exc)))
 
@@ -207,7 +215,7 @@ class IosShortcutsPlugin(Star):
             )
         self._initialized = True
         self._log.info(
-            "iOS 快捷指令插件初始化完成：通道=%s，规则=%s",
+            "CarPlay助手插件初始化完成：通道=%s，规则=%s",
             ",".join(sorted(self.channels.keys())) or "无",
             ",".join(r.name for r in self.registry.all()),
         )
@@ -227,7 +235,7 @@ class IosShortcutsPlugin(Star):
             await self.agent_auth.close()
         except Exception:  # noqa: BLE001, S110
             pass
-        self._log.info("iOS 快捷指令插件已卸载")
+        self._log.info("CarPlay助手插件已卸载")
 
     async def after_config_change(self) -> None:
         """配置变化后重新校验配置并重建通道/投递/调度器。"""
@@ -254,9 +262,8 @@ class IosShortcutsPlugin(Star):
             except Exception:  # noqa: BLE001, S110
                 pass
 
-        enabled = self.cfg.get_list("channels.enabled", ["email"])
-        # 邮件通道键为 email:<provider>，channels.mail_providers 的顺序即优先级（靠前先尝试）
-        order = [k for k in self.channels if k.split(":", 1)[0] in enabled]
+        # 邮件通道键为 email:<provider>，mail.providers 的顺序即优先级（靠前先尝试）
+        order = list(self.channels)
         limiter = RateLimiter(
             daily_limit=self.cfg.get_int("security.daily_limit", 200),
             user_daily_limit=self.cfg.get_int("security.user_daily_limit", 30),
@@ -346,12 +353,12 @@ class IosShortcutsPlugin(Star):
         binding = await self.binder.get_binding(identity)
         if binding and binding.shortcut_name:
             return binding.shortcut_name
-        return str(self.cfg.get("shortcut.name", "地图直达") or "地图直达")
+        return str(self.cfg.get("navigation.name", "地图直达") or "地图直达")
 
     # ---------- /sc 指令组 ----------
     @filter.command_group("sc")
     async def sc(self, event: AstrMessageEvent):
-        """iOS 快捷指令插件指令组（发送 /sc 查看帮助）"""
+        """CarPlay助手指令组（发送 /sc 查看帮助）"""
         if False:  # pragma: no cover - 使函数成为异步生成器；组帮助由框架输出
             yield event.plain_result("")
 
@@ -595,7 +602,7 @@ class IosShortcutsPlugin(Star):
                 "  /sc config get <path>\n"
                 "  /sc config set <path> <value>\n"
                 "  /sc config unset <path>\n"
-                "示例：/sc config set shortcut.name 地图直达"
+                "示例：/sc config set navigation.name 地图直达"
             )
             return
         action = parts[0].lower()
@@ -711,7 +718,7 @@ class IosShortcutsPlugin(Star):
             except KeyError as exc:
                 yield event.plain_result(f"❌ {exc}")
                 return
-            self.cfg.set("advanced.disabled_rules", self.registry.disabled_names)
+            self.cfg.set("navigation.disabled_rules", self.registry.disabled_names)
             try:
                 await self.cfg.save()
             except Exception as exc:  # noqa: BLE001
@@ -811,10 +818,10 @@ class IosShortcutsPlugin(Star):
     async def ios_shortcuts_get_config(
         self, event: AstrMessageEvent, path: str = ""
     ) -> str:
-        """查询 iOS 快捷指令插件的当前配置（敏感字段已脱敏，仅管理员可用）。
+        """查询 CarPlay助手插件的当前配置（敏感字段已脱敏，仅管理员可用）。
 
         Args:
-            path(string): 配置路径，例如 shortcut.name、channels.mail_providers、security.auto_trigger；留空返回全部脱敏配置
+            path(string): 配置路径，例如 navigation.name、mail.providers、navigation.auto_trigger；留空返回全部脱敏配置
         """
         if not self._is_admin(event):
             return "⛔ 仅管理员可以查询插件配置。"
@@ -828,8 +835,8 @@ class IosShortcutsPlugin(Star):
             )
         if not self.cfg.is_known_path(p):
             return (
-                f"❌ 未知配置项: {p}。常用路径：shortcut.name、shortcut.default_app、channels.mail_providers、"
-                "channels.enabled、security.auto_trigger、security.daily_limit、advanced.http_timeout_seconds。"
+                f"❌ 未知配置项: {p}。常用路径：navigation.name、navigation.default_app、mail.providers、"
+                "navigation.auto_trigger、security.daily_limit、advanced.http_timeout_seconds。"
             )
         return f"{p} = {json.dumps(self.cfg.masked_value(p), ensure_ascii=False)}"
 
@@ -837,10 +844,10 @@ class IosShortcutsPlugin(Star):
     async def ios_shortcuts_set_config(
         self, event: AstrMessageEvent, path: str, value: str, confirm: bool = False
     ) -> str:
-        """修改一项 iOS 快捷指令插件配置（仅管理员）。写入前会校验并回显将被修改的字段（密钥脱敏）；需把回显告诉用户，得到确认后再次调用并传 confirm=true 才会真正写入。
+        """修改一项 CarPlay助手插件配置（仅管理员）。写入前会校验并回显将被修改的字段（密钥脱敏）；需把回显告诉用户，得到确认后再次调用并传 confirm=true 才会真正写入。
 
         Args:
-            path(string): 配置路径，例如 shortcut.name、channels.mail_providers、security.auto_trigger、channels.mail_aliyun.access_key_id
+            path(string): 配置路径，例如 navigation.name、mail.providers、navigation.auto_trigger、mail.smtp.host
             value(string): 新的值（布尔用 true/false，列表用逗号分隔或 JSON 数组，文本按原样）
             confirm(boolean): 是否确认写入；第一次调用传 false 只做校验与回显，用户确认后第二次调用传 true
         """
@@ -870,7 +877,7 @@ class IosShortcutsPlugin(Star):
         if not self._is_admin(event):
             return "⛔ 仅管理员可以测试通道。"
         if not self._email_channel_keys():
-            return f"邮件通道未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_providers 等。"
+            return f"邮件通道未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 mail.providers 等。"
         identity = self._identity(event)
         result = await self.dispatcher.send_test_message(identity)
         binding = await self.binder.get_binding(identity)

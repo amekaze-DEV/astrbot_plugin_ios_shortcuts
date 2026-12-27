@@ -36,9 +36,7 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
     delivery = getattr(plugin, "delivery", None)
     channels = getattr(plugin, "channels", {}) or {}
     if not channels:
-        lines.append(
-            "   （未构建任何通道：请运行 /sc setup 或检查 channels.mail_providers）"
-        )
+        lines.append("   （未构建任何通道：请运行 /sc setup 或检查 mail.providers）")
     stats = delivery.stats() if delivery is not None else {}
     for kind, ch in channels.items():
         try:
@@ -70,17 +68,17 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
     )
     lines.append("   启用：" + (", ".join(enabled) if enabled else "（无）"))
 
-    # 4) 标签名
-    short_name = str(plugin.cfg.get("shortcut.name", "") or "").strip()
+    # 4) 标签名（导航模块）
+    short_name = str(plugin.cfg.get("navigation.name", "") or "").strip()
     lines.append(
-        f"4) 标签名：{short_name or '❌ 未配置'}（用于邮件主题前缀，如 [{short_name or '标签'}][高德地图·导航 → 目的地]）"
+        f"4) 标签名：{short_name or '❌ 未配置'}（用于导航邮件主题前缀，如 [{short_name or '标签'}][高德地图·导航 → 目的地]）"
     )
 
-    # 5) 安全开关
+    # 5) 安全与触发开关
     lines.append(
         "5) 安全开关："
-        f"自动触发={'开启' if plugin.cfg.get_bool('security.auto_trigger', True) else '关闭'}，"
-        f"群聊={'开启' if plugin.cfg.get_bool('security.group_enabled', False) else '关闭'}，"
+        f"自动触发={'开启' if plugin.cfg.get_bool('navigation.auto_trigger', True) else '关闭'}，"
+        f"群聊={'开启' if plugin.cfg.get_bool('navigation.group_enabled', False) else '关闭'}，"
         f"每日上限={plugin.cfg.get_int('security.daily_limit', 200)}，"
         f"单用户日限={plugin.cfg.get_int('security.user_daily_limit', 30)}，"
         f"冷却={plugin.cfg.get_int('security.cooldown_seconds', 10)}s"

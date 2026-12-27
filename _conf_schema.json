@@ -1,13 +1,53 @@
 {
-  "shortcut": {
+  "mail": {
     "type": "object",
-    "description": "标签与默认策略",
+    "description": "邮件服务（服务商优先级、发信凭证）",
+    "items": {
+      "providers": {
+        "type": "list",
+        "description": "邮件服务商（可多选；按顺序优先尝试，靠后的作为备用）",
+        "default": ["agently"],
+        "options": ["agently", "smtp"],
+        "labels": ["QQ Agent 邮箱（agent.qq.com）", "通用 SMTP（QQ 邮箱 / 企业邮箱等）"],
+        "hint": "可同时启用多个邮箱服务商：发送时按列表顺序依次尝试，高优先级失败/熔断时自动降级到下一个"
+      },
+      "agently": {
+        "type": "object",
+        "description": "QQ Agent 邮箱（插件内 OAuth 设备码授权 + HTTP API 发信；授权入口：管理台「Agent 邮箱授权」卡片或 /sc agent login）",
+        "items": {
+          "timeout_seconds": {"type": "int", "description": "Agent 邮箱 API 发送超时（秒，5~120）", "default": 25}
+        }
+      },
+      "smtp": {
+        "type": "object",
+        "description": "通用 SMTP",
+        "items": {
+          "host": {"type": "string", "description": "SMTP 服务器", "default": ""},
+          "port": {"type": "int", "description": "端口", "default": 465},
+          "username": {"type": "string", "description": "用户名", "default": ""},
+          "password": {"type": "string", "description": "密码/授权码", "default": "", "secret": true},
+          "from_addr": {"type": "string", "description": "发件人邮箱", "default": ""},
+          "from_name": {"type": "string", "description": "发件人昵称", "default": "CarPlay助手"},
+          "security": {
+            "type": "string",
+            "description": "加密方式",
+            "default": "ssl",
+            "options": ["ssl", "starttls", "none"],
+            "labels": ["SSL（465）", "STARTTLS（587）", "不加密"]
+          }
+        }
+      }
+    }
+  },
+  "navigation": {
+    "type": "object",
+    "description": "导航模块（导航标签、默认策略与解析规则）",
     "items": {
       "name": {
         "type": "string",
-        "description": "标签名（邮件主题前缀）",
+        "description": "导航标签名（导航邮件主题前缀）",
         "default": "地图直达",
-        "hint": "用于邮件主题前缀（如 [地图直达]）与绑定用户覆盖名，最多 64 字符"
+        "hint": "用于导航邮件主题前缀（如 [地图直达]）与绑定用户覆盖名，最多 64 字符"
       },
       "default_app": {
         "type": "string",
@@ -22,84 +62,34 @@
         "default": "car",
         "options": ["car", "walk", "ride", "bus"],
         "labels": ["驾车", "步行", "骑行", "公交"]
-      }
-    }
-  },
-  "channels": {
-    "type": "object",
-    "description": "投递通道",
-    "items": {
-      "enabled": {
-        "type": "list",
-        "description": "启用的通道及投递顺序（当前仅支持邮件）",
-        "default": ["email"],
-        "options": ["email"],
-        "labels": ["邮件"]
       },
-      "mail_providers": {
-        "type": "list",
-        "description": "邮件服务商（可多选；按顺序优先尝试，靠后的作为备用）",
-        "default": ["aliyun"],
-        "options": ["aliyun", "tencent", "agently", "smtp"],
-        "labels": ["阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agent.qq.com）", "通用 SMTP（SendCloud/企业邮箱等）"],
-        "hint": "可同时启用多个邮箱服务商：发送时按列表顺序依次尝试，高优先级失败/熔断时自动降级到下一个"
+      "auto_trigger": {
+        "type": "bool",
+        "description": "收到地图分享时自动解析并发送",
+        "default": true
       },
-      "smtp": {
-        "type": "object",
-        "description": "通用 SMTP",
-        "items": {
-          "host": {"type": "string", "description": "SMTP 服务器", "default": ""},
-          "port": {"type": "int", "description": "端口", "default": 465},
-          "username": {"type": "string", "description": "用户名", "default": ""},
-          "password": {"type": "string", "description": "密码/授权码", "default": "", "secret": true},
-          "from_addr": {"type": "string", "description": "发件人邮箱", "default": ""},
-          "from_name": {"type": "string", "description": "发件人昵称", "default": "地图直达"},
-          "security": {
-            "type": "string",
-            "description": "加密方式",
-            "default": "ssl",
-            "options": ["ssl", "starttls", "none"],
-            "labels": ["SSL（465）", "STARTTLS（587）", "不加密"]
-          }
-        }
+      "group_enabled": {
+        "type": "bool",
+        "description": "是否响应群聊消息",
+        "default": false
       },
-      "mail_aliyun": {
-        "type": "object",
-        "description": "阿里云邮件推送 DirectMail",
-        "items": {
-          "access_key_id": {"type": "string", "description": "AccessKey ID", "default": ""},
-          "access_key_secret": {"type": "string", "description": "AccessKey Secret", "default": "", "secret": true},
-          "account_name": {"type": "string", "description": "发信地址 AccountName", "default": ""},
-          "address_type": {"type": "int", "description": "地址类型（1=发信地址，0=随机账号）", "default": 1},
-          "from_alias": {"type": "string", "description": "发件人昵称", "default": "地图直达"},
-          "reply_to_address": {"type": "bool", "description": "使用回信地址", "default": true},
-          "region": {"type": "string", "description": "地域", "default": "cn-hangzhou"},
-          "endpoint": {"type": "string", "description": "接入点", "default": "dm.aliyuncs.com"}
-        }
+      "group_require_at": {
+        "type": "bool",
+        "description": "群聊需 @机器人 才触发",
+        "default": true
       },
-      "mail_tencent": {
-        "type": "object",
-        "description": "腾讯云邮件推送 SES（模板制）",
-        "items": {
-          "secret_id": {"type": "string", "description": "SecretId", "default": ""},
-          "secret_key": {"type": "string", "description": "SecretKey", "default": "", "secret": true},
-          "region": {"type": "string", "description": "地域", "default": "ap-guangzhou"},
-          "from_email_address": {"type": "string", "description": "发信地址", "default": ""},
-          "template_id": {"type": "string", "description": "邮件模板 ID（模板变量需包含 url、subject、summary、name）", "default": ""}
-        }
-      },
-      "mail_agently": {
-        "type": "object",
-        "description": "QQ Agent 邮箱（插件内 OAuth 设备码授权 + HTTP API 发信，无需外挂 agently-cli；授权入口：管理台「Agent 邮箱」卡片或 /sc agent login）",
-        "items": {
-          "timeout_seconds": {"type": "int", "description": "Agent 邮箱 API 发送超时（秒，5~120）", "default": 25}
-        }
+      "disabled_rules": {"type": "list", "description": "停用的解析规则名列表", "default": []},
+      "declarative_rules": {
+        "type": "text",
+        "description": "声明式规则（JSON 数组）",
+        "default": "[]",
+        "hint": "无需写代码接入新来源；用 /sc rule scaffold <名称> 查看模板与说明"
       }
     }
   },
   "security": {
     "type": "object",
-    "description": "安全与限流",
+    "description": "安防与发送限流",
     "items": {
       "admin_ids": {
         "type": "list",
@@ -110,16 +100,13 @@
       "user_daily_limit": {"type": "int", "description": "单用户每日发送上限", "default": 30},
       "cooldown_seconds": {"type": "int", "description": "单用户冷却秒数", "default": 10},
       "per_minute_limit": {"type": "int", "description": "单用户每分钟发送上限（0 表示不限）", "default": 5},
-      "auto_trigger": {"type": "bool", "description": "收到地图分享时自动触发发送", "default": true},
-      "group_enabled": {"type": "bool", "description": "是否响应群聊消息", "default": false},
-      "group_require_at": {"type": "bool", "description": "群聊需 @机器人 才触发", "default": true},
       "bind_code_ttl_seconds": {"type": "int", "description": "绑定验证码有效期（秒）", "default": 600},
       "bind_code_max_attempts": {"type": "int", "description": "绑定验证码最多尝试次数", "default": 5}
     }
   },
   "advanced": {
     "type": "object",
-    "description": "高级",
+    "description": "高级（内部参数，一般无需修改）",
     "items": {
       "http_timeout_seconds": {"type": "float", "description": "HTTP/短链解析超时（秒）", "default": 8.0},
       "retry_count": {"type": "int", "description": "失败重试次数（仅可重试错误）", "default": 2},
@@ -132,13 +119,6 @@
         "description": "插件日志级别",
         "default": "INFO",
         "options": ["DEBUG", "INFO", "WARNING", "ERROR"]
-      },
-      "disabled_rules": {"type": "list", "description": "停用的解析规则名列表", "default": []},
-      "declarative_rules": {
-        "type": "text",
-        "description": "声明式规则（JSON 数组）",
-        "default": "[]",
-        "hint": "无需写代码接入新来源；用 /sc rule scaffold <名称> 查看模板与说明"
       }
     }
   }

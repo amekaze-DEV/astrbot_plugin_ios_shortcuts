@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import json
-import sys
-import types
-from types import SimpleNamespace
 
 import httpx
 import pytest
 from astrbot_plugin_ios_shortcuts.channels import (
     ChannelError,
     MailAgentlyChannel,
-    MailAliyunChannel,
-    MailTencentChannel,
     Message,
     SmtpChannel,
     classify_message,
@@ -37,14 +32,6 @@ def make_msg(url: str | None = SAMPLE_URL) -> Message:
         intent=sample_intent(),
         dedup_key="dedup-key-001",
     )
-
-
-def _mod(monkeypatch, name: str, **attrs):
-    mod = types.ModuleType(name)
-    for k, v in attrs.items():
-        setattr(mod, k, v)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 # ---------------- 错误分类 ----------------
@@ -130,12 +117,12 @@ def test_render_email_html_contains_button_and_plain_link():
 async def test_smtp_build_and_send(monkeypatch):
     channel = SmtpChannel(
         {
-            "host": "smtpdm.aliyun.com",
+            "host": "smtp.qq.com",
             "port": 465,
             "username": "noreply@example.com",
             "password": "pw",
             "from_addr": "noreply@example.com",
-            "from_name": "地图直达",
+            "from_name": "CarPlay助手",
             "security": "ssl",
         }
     )
@@ -162,7 +149,7 @@ async def test_smtp_build_and_send(monkeypatch):
     res = await channel.send("me@example.com", make_msg())
     assert res.ok is True
     assert res.provider_msg_id
-    assert captured["kwargs"]["hostname"] == "smtpdm.aliyun.com"
+    assert captured["kwargs"]["hostname"] == "smtp.qq.com"
     assert captured["kwargs"]["use_tls"] is True
     assert captured["kwargs"]["start_tls"] is False
 
@@ -189,130 +176,9 @@ async def test_smtp_build_and_send(monkeypatch):
 async def test_smtp_missing_config():
     channel = SmtpChannel({"host": "", "from_addr": ""})
     ok, msg = await channel.health_check()
-    assert ok is False and "channels.smtp.host" in msg
+    assert ok is False and "mail.smtp.host" in msg
     res = await channel.send("me@example.com", make_msg())
     assert res.ok is False and res.error_kind == "config"
-
-
-@pytest.mark.asyncio
-async def test_mail_aliyun_success_and_missing_sdk(monkeypatch):
-    calls = []
-
-    class _FakeReq:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    class FakeClient:
-        def __init__(self, config):
-            self.config = config
-
-        def single_send_mail(self, req):
-            calls.append(req)
-            return SimpleNamespace(
-                body=SimpleNamespace(env_id="ENV-1", request_id="REQ-1")
-            )
-
-    _mod(monkeypatch, "alibabacloud_dm20151123.client", Client=FakeClient)
-    _mod(monkeypatch, "alibabacloud_dm20151123.models", SingleSendMailRequest=_FakeReq)
-    _mod(
-        monkeypatch,
-        "alibabacloud_tea_openapi.models",
-        Config=lambda **kw: SimpleNamespace(**kw),
-    )
-
-    channel = MailAliyunChannel(
-        {
-            "access_key_id": "AK",
-            "access_key_secret": "SK",
-            "account_name": "noreply@example.com",
-            "address_type": 1,
-            "from_alias": "地图直达",
-            "reply_to_address": True,
-        }
-    )
-    res = await channel.send("me@example.com", make_msg())
-    assert res.ok is True and res.provider_msg_id == "ENV-1"
-    req = calls[0]
-    assert req.to_address == "me@example.com"
-    assert req.account_name == "noreply@example.com"
-    assert SAMPLE_URL in req.text_body
-    assert SAMPLE_URL.replace("&", "&amp;") in req.html_body
-
-    for name in (
-        "alibabacloud_dm20151123.client",
-        "alibabacloud_dm20151123.models",
-        "alibabacloud_tea_openapi.models",
-    ):
-        monkeypatch.setitem(sys.modules, name, None)
-    hint = await channel.send("me@example.com", make_msg())
-    assert hint.ok is False and hint.error_kind == "config"
-    assert "pip install alibabacloud-dm20151123" in hint.error
-
-
-@pytest.mark.asyncio
-async def test_mail_tencent_requires_template_and_sends_template_data(monkeypatch):
-    bare = MailTencentChannel(
-        {
-            "secret_id": "SID",
-            "secret_key": "SKEY",
-            "region": "ap-guangzhou",
-            "from_email_address": "noreply@example.com",
-            "template_id": "",
-        }
-    )
-    res = await bare.send("me@example.com", make_msg())
-    assert res.ok is False and res.error_kind == "config"
-    assert "template_id" in res.error and "模板" in res.error
-
-    calls = []
-
-    class FakeReq:
-        pass
-
-    class FakeClient:
-        def __init__(self, cred, region):
-            self.cred = cred
-            self.region = region
-
-        def SendEmail(self, req):
-            calls.append(req)
-            return SimpleNamespace(RequestId="SES-REQ-1")
-
-    _mod(
-        monkeypatch,
-        "tencentcloud.common.credential",
-        Credential=lambda sid, skey: SimpleNamespace(sid=sid, skey=skey),
-    )
-    _mod(monkeypatch, "tencentcloud.ses.v20201002.ses_client", SesClient=FakeClient)
-    _mod(
-        monkeypatch,
-        "tencentcloud.ses.v20201002.models",
-        SendEmailRequest=FakeReq,
-        Template=lambda template_id, template_data: SimpleNamespace(
-            template_id=template_id, template_data=template_data
-        ),
-    )
-    channel = MailTencentChannel(
-        {
-            "secret_id": "SID",
-            "secret_key": "SKEY",
-            "region": "ap-guangzhou",
-            "from_email_address": "noreply@example.com",
-            "template_id": "12345",
-        }
-    )
-    ok, _ = await channel.health_check()
-    assert ok
-    sent = await channel.send("me@example.com", make_msg())
-    assert sent.ok is True and sent.provider_msg_id == "SES-REQ-1"
-    req = calls[0]
-    assert req.Destination == ["me@example.com"]
-    assert req.TriggerType == 1
-    assert req.Template.template_id == "12345"
-    data = json.loads(req.Template.template_data)
-    assert data["url"] == SAMPLE_URL
-    assert data["name"] == "西湖风景名胜区"
-    assert "高德地图" in data["subject"]
 
 
 # ---------------- QQ Agent 邮箱（插件内 OAuth + HTTP 直连通道） ----------------
@@ -485,7 +351,7 @@ async def test_mail_agently_health_check_authorized():
 def test_build_channels_agently_provider():
     from astrbot_plugin_ios_shortcuts.channels import build_channels
 
-    built = build_channels(make_config(channels__mail_providers=["agently"]))
+    built = build_channels(make_config(mail__providers=["agently"]))
     assert set(built) == {"email:agently"}
     assert built["email:agently"].provider == "agently"
     assert built["email:agently"].name == "mail_agently"
@@ -494,17 +360,29 @@ def test_build_channels_agently_provider():
 def test_build_channels_multiple_mail_providers_keep_priority_order():
     from astrbot_plugin_ios_shortcuts.channels import build_channels
 
-    built = build_channels(make_config(channels__mail_providers=["agently", "aliyun"]))
-    # 字典插入顺序即优先级顺序（list(mail_providers) 的顺序）
-    assert list(built) == ["email:agently", "email:aliyun"]
+    built = build_channels(make_config(mail__providers=["smtp", "agently"]))
+    # 字典插入顺序即优先级顺序（mail.providers 的顺序）
+    assert list(built) == ["email:smtp", "email:agently"]
+    assert built["email:smtp"].provider == "smtp"
     assert built["email:agently"].provider == "agently"
-    assert built["email:aliyun"].provider == "aliyun"
-    # 旧配置兼容：没有 mail_providers 时回退读取 mail_provider
-    legacy_cfg = make_config(channels__mail_providers=None)
-    legacy_cfg["channels"].pop("mail_providers")
-    legacy_cfg["channels"]["mail_provider"] = "tencent"
-    legacy = build_channels(legacy_cfg)
-    assert list(legacy) == ["email:tencent"]
+    # 默认配置（mail.providers=["agently"]）→ email:agently
+    assert list(build_channels(make_config())) == ["email:agently"]
+    # 显式空列表 → 不构建任何邮件通道
+    assert build_channels(make_config(mail__providers=[])) == {}
+
+    # 旧配置兼容：没有 mail.providers 时回退读取 channels.mail_providers / channels.mail_provider
+    legacy_cfg = make_config()
+    legacy_cfg.pop("mail")
+    legacy_cfg["channels"] = {"mail_providers": ["agently", "smtp"]}
+    assert list(build_channels(legacy_cfg)) == ["email:agently", "email:smtp"]
+    legacy_single = make_config()
+    legacy_single.pop("mail")
+    legacy_single["channels"] = {"mail_provider": "agently"}
+    assert list(build_channels(legacy_single)) == ["email:agently"]
+    legacy_none = make_config()
+    legacy_none.pop("mail")
+    legacy_none["channels"] = {"mail_provider": "none"}
+    assert build_channels(legacy_none) == {}
 
 
 # ---------------- 通道构造器注册表（P6 扩展机制） ----------------
@@ -518,22 +396,23 @@ def test_build_channels_from_registry_and_extension():
     )
     from astrbot_plugin_ios_shortcuts.channels.base import _CHANNEL_BUILDERS, dig_config
 
-    # 内置通道全部通过 @register_channel 登记（短信链路已移除，仅保留邮件类）
+    # 内置通道全部通过 @register_channel 登记（仅保留 agently / smtp 两家邮件服务商）
     registered = registered_channels()
+    for key in (("email", "smtp"), ("email", "agently")):
+        assert key in registered, f"未登记通道: {key}"
     for key in (
-        ("email", "smtp"),
         ("email", "aliyun"),
         ("email", "tencent"),
-        ("email", "agently"),
+        ("sms", "aliyun"),
+        ("sms", "tencent"),
+        ("sms", "baidu"),
     ):
-        assert key in registered, f"未登记通道: {key}"
-    for key in (("sms", "aliyun"), ("sms", "tencent"), ("sms", "baidu")):
-        assert key not in registered, f"短信通道应已移除: {key}"
+        assert key not in registered, f"通道应已移除: {key}"
 
-    # 默认配置：邮件 aliyun → 构建 email:aliyun
+    # 默认配置：邮件 agently → 构建 email:agently
     default_channels = build_channels(make_config())
-    assert set(default_channels) == {"email:aliyun"}
-    assert default_channels["email:aliyun"].provider == "aliyun"
+    assert set(default_channels) == {"email:agently"}
+    assert default_channels["email:agently"].provider == "agently"
 
     # 扩展：新增一个自定义 kind 通道，仅需继承 Channel + @register_channel，不改核心代码
     @register_channel("webhook", "ntfy_test")

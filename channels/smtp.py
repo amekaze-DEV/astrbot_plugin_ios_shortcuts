@@ -64,11 +64,11 @@ class SmtpChannel(Channel):
     def missing_fields(self) -> list[str]:
         missing = []
         if not self.host:
-            missing.append("channels.smtp.host")
+            missing.append("mail.smtp.host")
         if not self.from_addr:
-            missing.append("channels.smtp.from_addr")
+            missing.append("mail.smtp.from_addr")
         if self.security not in ("ssl", "starttls", "none"):
-            missing.append("channels.smtp.security")
+            missing.append("mail.smtp.security")
         return missing
 
     async def health_check(self) -> tuple[bool, str]:
@@ -85,7 +85,7 @@ class SmtpChannel(Channel):
             formataddr((from_name, self.from_addr)) if from_name else self.from_addr
         )
         msg["To"] = to
-        msg["Subject"] = content.subject or "[iOS 快捷指令]"
+        msg["Subject"] = content.subject or "[CarPlay助手]"
         msg["Message-ID"] = make_msgid(
             domain=(self.from_addr.split("@")[-1] or "astrbot.local")
         )
@@ -158,5 +158,5 @@ class SmtpChannel(Channel):
 @register_channel("email", "smtp")
 def _build_smtp(config, *, timeout: float = 12.0):
     return SmtpChannel(
-        dig_config(config, "channels", "smtp", default={}) or {}, timeout=timeout
+        dig_config(config, "mail", "smtp", default={}) or {}, timeout=timeout
     )

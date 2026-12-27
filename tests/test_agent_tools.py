@@ -42,22 +42,18 @@ async def test_get_config_tool_admin_and_masking(plugin):
     await _init(plugin)
     try:
         denied = await plugin.ios_shortcuts_get_config(
-            FakeEvent("", sender_id="alice"), "shortcut.name"
+            FakeEvent("", sender_id="alice"), "navigation.name"
         )
         assert "仅管理员" in denied
 
-        one = await plugin.ios_shortcuts_get_config(
-            ADMIN, "channels.mail_aliyun.access_key_secret"
-        )
-        assert '"***"' in one and "super-secret-value" not in one
+        one = await plugin.ios_shortcuts_get_config(ADMIN, "mail.smtp.password")
+        assert '"***"' in one and "smtp-secret-value" not in one
 
-        one_plain = await plugin.ios_shortcuts_get_config(ADMIN, "shortcut.name")
+        one_plain = await plugin.ios_shortcuts_get_config(ADMIN, "navigation.name")
         assert "地图直达" in one_plain
 
         everything = await plugin.ios_shortcuts_get_config(ADMIN, "")
-        assert "super-secret-value" not in everything
-        assert "tencent-secret-value" not in everything
-        assert "noreply@example.com" not in everything
+        assert "smtp-secret-value" not in everything
         assert len(everything) <= 3600
 
         unknown = await plugin.ios_shortcuts_get_config(ADMIN, "foo.bar")
@@ -71,47 +67,47 @@ async def test_set_config_requires_two_step_confirmation(plugin):
     await _init(plugin)
     try:
         denied = await plugin.ios_shortcuts_set_config(
-            FakeEvent("", sender_id="alice"), "shortcut.name", "x", True
+            FakeEvent("", sender_id="alice"), "navigation.name", "x", True
         )
         assert "仅管理员" in denied
 
         # 第一次调用：仅校验回显，不写入
         preview = await plugin.ios_shortcuts_set_config(
-            ADMIN, "shortcut.name", "回家导航", False
+            ADMIN, "navigation.name", "回家导航", False
         )
-        assert "即将修改配置 shortcut.name" in preview
+        assert "即将修改配置 navigation.name" in preview
         assert "地图直达" in preview and "回家导航" in preview
         assert "confirm=true" in preview
-        assert plugin.cfg.get("shortcut.name") == "地图直达"
+        assert plugin.cfg.get("navigation.name") == "地图直达"
 
         # 密钥字段回显脱敏
         secret_preview = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_aliyun.access_key_secret", "brand-new-secret", False
+            ADMIN, "mail.smtp.password", "brand-new-secret", False
         )
         assert "brand-new-secret" not in secret_preview
         assert "***" in secret_preview
 
         # 确认写入
         applied = await plugin.ios_shortcuts_set_config(
-            ADMIN, "shortcut.name", "回家导航", True
+            ADMIN, "navigation.name", "回家导航", True
         )
-        assert "已更新 shortcut.name" in applied
+        assert "已更新 navigation.name" in applied
         assert "配置校验通过" in applied
-        assert plugin.cfg.get("shortcut.name") == "回家导航"
+        assert plugin.cfg.get("navigation.name") == "回家导航"
 
         # 非法路径 / 非法值
         bad_path = await plugin.ios_shortcuts_set_config(ADMIN, "foo.bar", "x", False)
         assert "❌" in bad_path and "未知配置项" in bad_path
         bad_value = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_providers", "gmail", False
+            ADMIN, "mail.providers", "gmail", False
         )
         assert "❌" in bad_value and "可选" in bad_value
         bad_confirm = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_providers", "gmail", True
+            ADMIN, "mail.providers", "gmail", True
         )
-        assert "❌" in bad_confirm and plugin.cfg.get_list(
-            "channels.mail_providers", []
-        ) == ["aliyun"]
+        assert "❌" in bad_confirm and plugin.cfg.get_list("mail.providers", []) == [
+            "agently"
+        ]
     finally:
         await plugin.terminate()
 
@@ -126,12 +122,12 @@ async def test_test_channel_tool(plugin):
         assert "仅管理员" in denied
 
         # 未构建邮件通道时给出明确提示
-        saved = plugin.channels.pop("email:aliyun")
+        saved = plugin.channels.pop("email:agently")
         try:
             not_enabled = await plugin.ios_shortcuts_test_channel(ADMIN)
             assert "未启用" in not_enabled
         finally:
-            plugin.channels["email:aliyun"] = saved
+            plugin.channels["email:agently"] = saved
 
         # 管理员绑定邮箱并替换通道后发送测试
         await plugin.binder.bind_verified(
@@ -199,53 +195,53 @@ async def test_rule_scaffold_tool(plugin):
 async def test_natural_language_examples_via_tools(plugin):
     await _init(plugin)
     try:
-        # 示例 1：“帮我把邮件通道换成腾讯云 SES，凭证我稍后填”
+        # 示例 1：“帮我把邮件服务商换成通用 SMTP，凭证我稍后填”
         step1 = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_providers", "tencent", False
+            ADMIN, "mail.providers", "smtp", False
         )
-        assert "即将修改配置 channels.mail_providers" in step1
-        assert "tencent" in step1
+        assert "即将修改配置 mail.providers" in step1
+        assert "smtp" in step1
         applied = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_providers", "tencent", True
+            ADMIN, "mail.providers", "smtp", True
         )
-        assert "已更新 channels.mail_providers" in applied
-        assert (
-            "仍有错误" in applied and "channels.mail_tencent" in applied
-        )  # 提示补充腾讯云凭证
-        assert plugin.cfg.get_list("channels.mail_providers", []) == ["tencent"]
-        assert plugin.channels["email:tencent"].provider == "tencent"
+        assert "已更新 mail.providers" in applied
+        assert "仍有错误" in applied and "mail.smtp" in applied  # 提示补充 SMTP 凭证
+        assert plugin.cfg.get_list("mail.providers", []) == ["smtp"]
+        assert plugin.channels["email:smtp"].provider == "smtp"
         # 依次补齐凭证字段后校验通过
         for path, value in (
-            ("channels.mail_tencent.secret_id", "AKID-demo"),
-            ("channels.mail_tencent.secret_key", "sk-demo"),
-            ("channels.mail_tencent.region", "ap-guangzhou"),
-            ("channels.mail_tencent.from_email_address", "noreply@example.com"),
-            ("channels.mail_tencent.template_id", "12345"),
+            ("mail.smtp.host", "smtp.example.com"),
+            ("mail.smtp.port", "587"),
+            ("mail.smtp.security", "starttls"),
+            ("mail.smtp.from_addr", "noreply@example.com"),
+            ("mail.smtp.from_name", "CarPlay助手"),
         ):
             res = await plugin.ios_shortcuts_set_config(ADMIN, path, value, True)
             assert "已更新" in res
-        final_get = await plugin.ios_shortcuts_get_config(
-            ADMIN, "channels.mail_providers"
-        )
-        assert "tencent" in final_get
-        assert plugin.cfg.get("channels.mail_tencent.template_id") == "12345"
+        final_get = await plugin.ios_shortcuts_get_config(ADMIN, "mail.providers")
+        assert "smtp" in final_get
+        assert plugin.cfg.get("mail.smtp.host") == "smtp.example.com"
+        assert [i for i in plugin.issues if i.level == "error"] == []
 
         # 示例 2：“把标签名改成 回家导航”
         preview2 = await plugin.ios_shortcuts_set_config(
-            ADMIN, "shortcut.name", "回家导航", False
+            ADMIN, "navigation.name", "回家导航", False
         )
         assert "回家导航" in preview2
         res2 = await plugin.ios_shortcuts_set_config(
-            ADMIN, "shortcut.name", "回家导航", True
+            ADMIN, "navigation.name", "回家导航", True
         )
-        assert "配置校验通过" in res2 and plugin.cfg.get("shortcut.name") == "回家导航"
+        assert (
+            "配置校验通过" in res2 and plugin.cfg.get("navigation.name") == "回家导航"
+        )
 
         # 示例 3：“把自动触发关掉”
         res3 = await plugin.ios_shortcuts_set_config(
-            ADMIN, "security.auto_trigger", "false", True
+            ADMIN, "navigation.auto_trigger", "false", True
         )
         assert (
-            "配置校验通过" in res3 and plugin.cfg.get("security.auto_trigger") is False
+            "配置校验通过" in res3
+            and plugin.cfg.get("navigation.auto_trigger") is False
         )
 
         # 示例 4：“每日发送上限调到 50、单用户冷却改成 5 秒”

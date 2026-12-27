@@ -13,8 +13,25 @@ from typing import Any
 from ..core.intent import APPS, MODES
 from ..core.redact import is_secret_key, mask_secret, redact_text
 
-# 支持的邮件服务商（与 _conf_schema.json 的 channels.mail_providers 选项一致）
-MAIL_PROVIDERS = ("aliyun", "tencent", "agently", "smtp")
+# 支持的邮件服务商（与 _conf_schema.json 的 mail.providers 选项一致）
+MAIL_PROVIDERS = ("agently", "smtp")
+
+# 旧版配置路径 → 新模块化路径（读取时兜底兼容；写入统一走新路径）
+LEGACY_PATHS: dict[str, tuple[str, ...]] = {
+    "mail.providers": ("channels.mail_providers", "channels.mail_provider"),
+    "mail.smtp": ("channels.smtp",),
+    "mail.agently": ("channels.mail_agently",),
+    "navigation.name": ("shortcut.name",),
+    "navigation.default_app": ("shortcut.default_app",),
+    "navigation.default_mode": ("shortcut.default_mode",),
+    "navigation.auto_trigger": ("security.auto_trigger",),
+    "navigation.group_enabled": ("security.group_enabled",),
+    "navigation.group_require_at": ("security.group_require_at",),
+    "navigation.disabled_rules": ("advanced.disabled_rules",),
+    "navigation.declarative_rules": ("advanced.declarative_rules",),
+}
+
+_MISSING = object()
 
 _SCHEMA_CACHE: dict[str, Any] | None = None
 
@@ -99,14 +116,29 @@ class ConfigManager:
         return self._cfg
 
     # ---------- 读取 ----------
-    def get(self, path: str, default: Any = None) -> Any:
-        cur: Any = self._cfg
+    @staticmethod
+    def _lookup(data: Any, path: str) -> Any:
+        cur = data
         for part in str(path).split("."):
             if isinstance(cur, Mapping) and part in cur:
                 cur = cur[part]
             else:
-                return default
-        return default if cur is None else cur
+                return _MISSING
+        return cur
+
+    def get(self, path: str, default: Any = None) -> Any:
+        path = str(path)
+        val = self._lookup(self._cfg, path)
+        if val is _MISSING or val is None:
+            # 新路径缺失时回退读取旧版路径（channels.* / shortcut.* / security.* / advanced.*）
+            for legacy in LEGACY_PATHS.get(path, ()):
+                legacy_val = self._lookup(self._cfg, legacy)
+                if legacy_val is not _MISSING and legacy_val is not None:
+                    val = legacy_val
+                    break
+        if val is _MISSING or val is None:
+            return default
+        return val
 
     def get_int(self, path: str, default: int = 0) -> int:
         try:
@@ -288,13 +320,10 @@ class ConfigManager:
     def mail_providers(self) -> list[str]:
         """返回配置的邮件服务商优先级列表（保持顺序与重复项，供校验使用）。
 
-        新配置项为 channels.mail_providers（有序列表）；缺失时兼容旧单值 channels.mail_provider。
+        新配置项为 mail.providers（有序列表）；缺失时兼容旧配置
+        channels.mail_providers / channels.mail_provider（由 get() 回退逻辑处理）。
         """
-        raw = self.get("channels.mail_providers", None)
-        if raw is None:
-            legacy = str(self.get("channels.mail_provider", "") or "").strip().lower()
-            return [legacy] if legacy and legacy != "none" else []
-        vals = self.get_list("channels.mail_providers", [])
+        vals = self.get_list("mail.providers", [])
         out: list[str] = []
         for item in vals:
             p = str(item or "").strip().lower()
@@ -307,58 +336,34 @@ class ConfigManager:
         errs: list[tuple[str, str]] = []
         if provider == "smtp":
             for key in ("host", "from_addr"):
-                if not str(self.get(f"channels.smtp.{key}", "") or "").strip():
-                    errs.append((f"channels.smtp.{key}", "通用 SMTP 必需项不能为空"))
+                if not str(self.get(f"mail.smtp.{key}", "") or "").strip():
+                    errs.append((f"mail.smtp.{key}", "通用 SMTP 必需项不能为空"))
             try:
-                port = int(self.get("channels.smtp.port", 465))
+                port = int(self.get("mail.smtp.port", 465))
                 if not (1 <= port <= 65535):
-                    errs.append(("channels.smtp.port", "端口范围需为 1~65535"))
+                    errs.append(("mail.smtp.port", "端口范围需为 1~65535"))
             except (TypeError, ValueError):
-                errs.append(("channels.smtp.port", "端口必须为整数"))
-            if self.get("channels.smtp.security", "ssl") not in (
+                errs.append(("mail.smtp.port", "端口必须为整数"))
+            if self.get("mail.smtp.security", "ssl") not in (
                 "ssl",
                 "starttls",
                 "none",
             ):
-                errs.append(("channels.smtp.security", "可选值为 ssl/starttls/none"))
-        elif provider == "aliyun":
-            for key in ("access_key_id", "access_key_secret", "account_name"):
-                if not str(self.get(f"channels.mail_aliyun.{key}", "") or "").strip():
-                    errs.append(
-                        (
-                            f"channels.mail_aliyun.{key}",
-                            "阿里云 DirectMail 必需项不能为空",
-                        )
-                    )
-        elif provider == "tencent":
-            for key in (
-                "secret_id",
-                "secret_key",
-                "region",
-                "from_email_address",
-                "template_id",
-            ):
-                if not str(self.get(f"channels.mail_tencent.{key}", "") or "").strip():
-                    msg = "腾讯云 SES 必需项不能为空"
-                    if key == "template_id":
-                        msg += "（SES 默认仅支持模板发信，请到控制台申请邮件模板）"
-                    errs.append((f"channels.mail_tencent.{key}", msg))
+                errs.append(("mail.smtp.security", "可选值为 ssl/starttls/none"))
         elif provider == "agently":
             try:
-                agently_timeout = int(
-                    self.get("channels.mail_agently.timeout_seconds", 25)
-                )
+                agently_timeout = int(self.get("mail.agently.timeout_seconds", 25))
                 if not (5 <= agently_timeout <= 120):
                     errs.append(
                         (
-                            "channels.mail_agently.timeout_seconds",
+                            "mail.agently.timeout_seconds",
                             "Agent 邮箱发送超时需为 5~120 秒",
                         )
                     )
             except (TypeError, ValueError):
                 errs.append(
                     (
-                        "channels.mail_agently.timeout_seconds",
+                        "mail.agently.timeout_seconds",
                         "Agent 邮箱发送超时必须为整数",
                     )
                 )
@@ -414,55 +419,22 @@ class ConfigManager:
         def warn(path: str, msg: str) -> None:
             issues.append(ConfigIssue("warning", path, msg))
 
-        # 1) 标签与默认策略
-        name = str(self.get("shortcut.name", "") or "").strip()
-        if not name:
-            err("shortcut.name", "标签名不能为空（用于邮件主题前缀，如 [地图直达]）")
-        elif len(name) > 64:
-            err("shortcut.name", "标签名不能超过 64 个字符")
-        if self.get("shortcut.default_app", "auto") not in APPS:
-            err("shortcut.default_app", f"默认地图 App 非法，可选 {APPS}")
-        if self.get("shortcut.default_mode", "car") not in MODES:
-            err("shortcut.default_mode", f"默认出行方式非法，可选 {MODES}")
-
-        # 2) 通道
-        enabled = self.get("channels.enabled", ["email"])
-        if not isinstance(enabled, list):
-            err("channels.enabled", '必须为列表，例如 ["email"]')
-            enabled = []
-        else:
-            unknown = [x for x in enabled if x != "email"]
-            if unknown:
-                err(
-                    "channels.enabled",
-                    f"包含未知通道: {unknown}（当前仅支持 email）",
-                )
-            if not enabled:
-                warn(
-                    "channels.enabled",
-                    "未启用任何通道，自动发送不可用（/sc parse 仍可用）",
-                )
-
+        # 1) 邮件服务（mail 模块）
         providers = self.mail_providers()
         unknown = [p for p in providers if p not in MAIL_PROVIDERS]
         if unknown:
             err(
-                "channels.mail_providers",
+                "mail.providers",
                 f"存在未知邮件服务商: {unknown}（可选 {'/'.join(MAIL_PROVIDERS)}）",
             )
         dups = sorted({p for p in providers if providers.count(p) > 1})
         if dups:
-            err("channels.mail_providers", f"邮件服务商不能重复: {dups}")
+            err("mail.providers", f"邮件服务商不能重复: {dups}")
         valid_providers = [p for p in providers if p in MAIL_PROVIDERS]
         if not providers:
             warn(
-                "channels.mail_providers",
+                "mail.providers",
                 "未配置邮件服务商，自动发送不可用（/sc parse 仍可用）",
-            )
-        elif valid_providers and "email" not in enabled:
-            warn(
-                "channels.enabled",
-                "已配置邮件服务商但 channels.enabled 未包含 email，自动发送不会使用邮件通道",
             )
         # 多服务商：只要有一个服务商配置完整，其余不完整的降级为提醒（发送时自动跳过/降级到下一个）
         per_provider = {p: self._mail_provider_field_errors(p) for p in valid_providers}
@@ -473,10 +445,24 @@ class ConfigManager:
                     warn(
                         path,
                         msg
-                        + "（该服务商暂不可用，发送时会自动跳到下一个；请补齐凭证或从 mail_providers 移除）",
+                        + "（该服务商暂不可用，发送时会自动跳到下一个；请补齐凭证或从 mail.providers 移除）",
                     )
                 else:
                     err(path, msg)
+
+        # 2) 导航模块（navigation：导航标签、默认策略与解析规则）
+        name = str(self.get("navigation.name", "") or "").strip()
+        if not name:
+            err(
+                "navigation.name",
+                "标签名不能为空（用于导航邮件主题前缀，如 [地图直达]）",
+            )
+        elif len(name) > 64:
+            err("navigation.name", "标签名不能超过 64 个字符")
+        if self.get("navigation.default_app", "auto") not in APPS:
+            err("navigation.default_app", f"默认地图 App 非法，可选 {APPS}")
+        if self.get("navigation.default_mode", "car") not in MODES:
+            err("navigation.default_mode", f"默认出行方式非法，可选 {MODES}")
 
         # 3) 安全
         admin_ids = self.get("security.admin_ids", [])
@@ -534,14 +520,14 @@ class ConfigManager:
         ):
             err("advanced.log_level", "可选值为 DEBUG/INFO/WARNING/ERROR")
 
-        # 5) 声明式规则
+        # 5) 声明式规则（导航模块）
         for spec, msg in self.declarative_rule_errors():
-            err("advanced.declarative_rules", msg)
+            err("navigation.declarative_rules", msg)
         return issues
 
     def declarative_specs(self) -> list[dict[str, Any]]:
         """解析声明式规则 JSON（非法时返回空列表）。"""
-        raw = self.get("advanced.declarative_rules", "[]")
+        raw = self.get("navigation.declarative_rules", "[]")
         if isinstance(raw, list):
             data = raw
         elif isinstance(raw, str):
@@ -562,7 +548,7 @@ class ConfigManager:
         """逐条校验声明式规则，返回 (spec, 错误信息) 列表。"""
         from ..rules.declarative import DeclarativeRule
 
-        raw = self.get("advanced.declarative_rules", "[]")
+        raw = self.get("navigation.declarative_rules", "[]")
         if isinstance(raw, list):
             specs = raw
         elif isinstance(raw, str):

@@ -19,6 +19,8 @@ from .delivery import (
 )
 from .dispatcher import Dispatcher, HandleOutcome
 from .doctor import build_doctor_report
+from .mail_service import MailService
+from .navigation import NavigationService
 from .store import JsonStore
 from .wizard import SetupWizard
 
@@ -39,6 +41,8 @@ __all__ = [
     "Dispatcher",
     "HandleOutcome",
     "JsonStore",
+    "MailService",
+    "NavigationService",
     "RateLimiter",
     "SetupWizard",
     "build_doctor_report",

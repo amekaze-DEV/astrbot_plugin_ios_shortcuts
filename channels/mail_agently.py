@@ -170,7 +170,7 @@ class MailAgentlyChannel(Channel):
                 ok=False, error="收件人邮箱为空", error_kind="config", retryable=False
             )
         auth = self.auth
-        subject = (content.subject or "[iOS 快捷指令]")[:500]
+        subject = (content.subject or "[CarPlay助手]")[:500]
         html = content.html or render_email_html(content)
         try:
             alias = await auth.get_primary_alias()
@@ -222,6 +222,6 @@ class MailAgentlyChannel(Channel):
 @register_channel("email", "agently")
 def _build_mail_agently(config, *, timeout: float = 12.0):
     return MailAgentlyChannel(
-        dig_config(config, "channels", "mail_agently", default={}) or {},
+        dig_config(config, "mail", "agently", default={}) or {},
         timeout=timeout,
     )

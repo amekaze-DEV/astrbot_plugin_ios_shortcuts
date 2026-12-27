@@ -448,7 +448,7 @@ class DeliveryService:
             errors.append(f"{ch.provider}: {safe_err}")
             if just_opened:
                 await self._alert(
-                    f"[iOS 快捷指令] 通道 {kind}({ch.provider}) 连续失败达到阈值，已自动熔断 "
+                    f"[CarPlay助手] 通道 {kind}({ch.provider}) 连续失败达到阈值，已自动熔断 "
                     f"{int(self._breaker.cooldown_seconds)} 秒。最近错误：{safe_err}"
                 )
 

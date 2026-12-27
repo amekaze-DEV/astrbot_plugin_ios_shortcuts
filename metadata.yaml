@@ -1,6 +1,6 @@
 name: astrbot_plugin_ios_shortcuts
-display_name: iOS 地图直达 URL 拼接器
-desc: 解析高德/百度/腾讯地图分享（链接或文本），生成对应地图 App 的 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://），并发送到用户绑定的邮箱
+display_name: CarPlay助手
+desc: 解析高德/百度/腾讯地图分享为 iOS 导航 URL（iosamap:// / baidumap:// / qqmap://）并通过邮件发送；邮件服务与导航解析模块化拆分，支持多邮件服务商优先级与自动降级
 version: "0.1.0"
 author: amekaze
 category: productivity
@@ -8,5 +8,5 @@ astrbot_version: ">=4.30,<5"
 views:
   - name: manager
     target: plugin_page
-    title: 地图直达管理台
-    description: 查看解析规则、通道状态与绑定用户，在线预览 iOS 地图功能 URL（Deep Link）并修改常用配置
+    title: CarPlay助手管理台
+    description: 邮件服务（服务商优先级、SMTP/Agent 邮箱授权、通道状态、收件人）与导航模块（导航设置、解析预览、解析规则）分模块管理

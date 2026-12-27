@@ -22,14 +22,12 @@ from .base import (
     render_email_html,
 )
 from .mail_agently import MailAgentlyChannel
-from .mail_aliyun import MailAliyunChannel
-from .mail_tencent import MailTencentChannel
 from .smtp import SmtpChannel
 
 _DISCOVERED = False
 
-# 支持的邮件服务商（与 _conf_schema.json 的 channels.mail_providers 选项保持一致）
-MAIL_PROVIDERS = ("aliyun", "tencent", "agently", "smtp")
+# 支持的邮件服务商（与 _conf_schema.json 的 mail.providers 选项保持一致）
+MAIL_PROVIDERS = ("agently", "smtp")
 
 
 def _discover_channel_modules() -> None:
@@ -48,18 +46,20 @@ def _discover_channel_modules() -> None:
 def configured_mail_providers(config: Any) -> list[str]:
     """读取邮件服务商优先级列表（靠前优先尝试，靠后作为备用）。
 
-    新配置项为 channels.mail_providers（有序列表）；缺失时兼容旧的单值
-    channels.mail_provider。过滤未知/重复项。
+    新配置项为 ``mail.providers``（有序列表）；缺失时兼容旧版
+    ``channels.mail_providers`` / ``channels.mail_provider``。过滤未知/重复项。
     """
-    raw = dig_config(config, "channels", "mail_providers", default=None)
+    raw = dig_config(config, "mail", "providers", default=None)
+    if raw is None:
+        raw = dig_config(config, "channels", "mail_providers", default=None)
+    if raw is None:
+        legacy = dig_config(config, "channels", "mail_provider", default="")
+        raw = [legacy] if legacy else None
+
     values: list[Any]
     if raw is None:
-        legacy = (
-            str(dig_config(config, "channels", "mail_provider", default="") or "")
-            .strip()
-            .lower()
-        )
-        values = [legacy] if legacy else []
+        # 未提供任何邮件配置时使用默认服务商（与 _conf_schema.json 默认值一致）
+        values = ["agently"]
     elif isinstance(raw, str):
         text = raw.strip()
         if text.startswith("["):
@@ -90,9 +90,9 @@ def configured_mail_providers(config: Any) -> list[str]:
 def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
     """按配置构建当前启用的通道实例。
 
-    邮件通道按 ``channels.mail_providers`` 的顺序逐个构建，实例键为 ``email:<provider>``，
+    邮件通道按 ``mail.providers`` 的顺序逐个构建，实例键为 ``email:<provider>``，
     顺序即优先级（DeliveryService 会先试靠前的键，失败/熔断时自动降级到下一个）；
-    其它 kind 仍按 ``channels.<kind>_provider`` 自动选择并以其 kind 作为键。
+    其它扩展 kind 仍按 ``channels.<kind>_provider`` 自动选择并以其 kind 作为键。
     新增通道：继承 Channel 并用 ``@register_channel(kind, provider)`` 登记构造器即可。
     """
     _discover_channel_modules()
@@ -128,8 +128,6 @@ __all__ = [
     "Channel",
     "ChannelError",
     "MailAgentlyChannel",
-    "MailAliyunChannel",
-    "MailTencentChannel",
     "Message",
     "SendResult",
     "SmtpChannel",

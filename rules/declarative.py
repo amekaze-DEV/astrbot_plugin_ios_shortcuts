@@ -1,6 +1,6 @@
 """声明式规则：用 JSON 描述正则 → Intent 字段映射，无需写代码即可接入新来源。
 
-配置示例（advanced.declarative_rules，JSON 数组）：
+配置示例（navigation.declarative_rules，JSON 数组）：
 [
   {
     "name": "my_map_share",

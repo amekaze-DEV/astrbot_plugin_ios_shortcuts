@@ -204,7 +204,7 @@ def classify_message(code: str | None, message: str | None) -> tuple[str, bool, 
         return (
             "auth",
             False,
-            "认证失败，请检查 AK/SK、密码/授权码或发信地址是否开启权限",
+            "认证失败，请检查邮箱账号凭证、密码/授权码或发信地址是否开启权限",
         )
     if any(h in text for h in _TEMPLATE_HINTS):
         return (

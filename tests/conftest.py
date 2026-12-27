@@ -20,43 +20,30 @@ from astrbot_plugin_ios_shortcuts.services.config_manager import ConfigManager
 def make_config(**overrides: Any) -> dict[str, Any]:
     """返回一份可通过校验的完整配置（deep copy 后按点路径覆盖）。"""
     cfg: dict[str, Any] = {
-        "shortcut": {
-            "name": "地图直达",
-            "default_app": "auto",
-            "default_mode": "car",
-        },
-        "channels": {
-            "enabled": ["email"],
-            "mail_providers": ["aliyun"],
+        "mail": {
+            "providers": ["agently"],
+            "agently": {
+                "timeout_seconds": 25,
+            },
             "smtp": {
                 "host": "",
                 "port": 465,
                 "username": "",
-                "password": "",
+                "password": "smtp-secret-value",
                 "from_addr": "",
-                "from_name": "地图直达",
+                "from_name": "CarPlay助手",
                 "security": "ssl",
             },
-            "mail_aliyun": {
-                "access_key_id": "LTAI-test-id",
-                "access_key_secret": "super-secret-value",
-                "account_name": "noreply@example.com",
-                "address_type": 1,
-                "from_alias": "地图直达",
-                "reply_to_address": True,
-                "region": "cn-hangzhou",
-                "endpoint": "dm.aliyuncs.com",
-            },
-            "mail_tencent": {
-                "secret_id": "AKID-test",
-                "secret_key": "tencent-secret-value",
-                "region": "ap-guangzhou",
-                "from_email_address": "noreply@example.com",
-                "template_id": "",
-            },
-            "mail_agently": {
-                "timeout_seconds": 25,
-            },
+        },
+        "navigation": {
+            "name": "地图直达",
+            "default_app": "auto",
+            "default_mode": "car",
+            "auto_trigger": True,
+            "group_enabled": False,
+            "group_require_at": True,
+            "disabled_rules": [],
+            "declarative_rules": "[]",
         },
         "security": {
             "admin_ids": ["admin-1"],
@@ -64,9 +51,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "user_daily_limit": 30,
             "cooldown_seconds": 10,
             "per_minute_limit": 5,
-            "auto_trigger": True,
-            "group_enabled": False,
-            "group_require_at": True,
             "bind_code_ttl_seconds": 600,
             "bind_code_max_attempts": 5,
         },
@@ -78,8 +62,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "short_link_cache_ttl_seconds": 3600,
             "dedup_ttl_seconds": 300,
             "log_level": "INFO",
-            "disabled_rules": [],
-            "declarative_rules": "[]",
         },
     }
     for path, value in overrides.items():
