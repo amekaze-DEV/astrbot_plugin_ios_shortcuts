@@ -143,10 +143,10 @@ class Dispatcher:
         subject = f"[{name}] {app_label}·{type_label} → {dest}"
         seed = f"{url}|{contact.email or ''}|{contact.identity or ''}"
         dedup_key = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-        # 邮件正文精简为「导航到」+ URL 两行，不放任何其他字符
+        # 邮件正文精简为同一行「导航到 URL」，不放任何其他字符
         message = Message(
             subject=subject,
-            text=f"导航到\n{url}",
+            text=f"导航到 {url}",
             url=url,
             url_label="导航到",
             intent=intent,

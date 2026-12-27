@@ -136,12 +136,12 @@ async def test_handle_text_success_generates_url_and_sends(tmp_path):
     assert to == "me@example.com"
     assert message.url == url
     assert message.url_label == "导航到"
-    assert message.text == f"导航到\n{url}"
+    assert message.text == f"导航到 {url}"
     assert "高德地图" in message.subject and "灵隐寺" in message.subject
     from astrbot_plugin_ios_shortcuts.channels.base import render_email_body
 
-    # 邮件正文只有「导航到」+ URL，无其他多余字符
-    assert render_email_body(message) == f"导航到\n{url}\n"
+    # 邮件正文只有同一行「导航到 URL」，无其他多余字符
+    assert render_email_body(message) == f"导航到 {url}\n"
     assert "已发送到 m***@example.com" in out.user_message
     assert "me@example.com" not in out.user_message
 
@@ -307,7 +307,7 @@ async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
     assert q["poiname"] == ["西湖风景名胜区"]
     assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
     assert message.url_label == "导航到"
-    assert message.text == f"导航到\n{message.url}"
+    assert message.text == f"导航到 {message.url}"
 
     # 未绑定且未指定 target → 无可用通道
     rig2 = Rig(tmp_path / "2")

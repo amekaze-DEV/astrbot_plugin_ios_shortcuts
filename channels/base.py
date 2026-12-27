@@ -107,7 +107,7 @@ def lazy_import(module_name: str, pip_name: str | None = None) -> Any:
 def render_email_html(content: Message) -> str:
     """邮件 HTML 正文。
 
-    有 url 时大幅精简为「导航到」+ 可点击 URL 两行，不输出任何其他文案；
+    有 url 时精简为同一行「导航到 URL」（URL 可点击），不输出任何其他文案；
     无 url 时（如验证码邮件，通常自带 html）兜底输出标题 + 正文。
     """
     if content.url:
@@ -117,9 +117,8 @@ def render_email_html(content: Message) -> str:
         return (
             "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',"
             'sans-serif;font-size:16px;line-height:1.6;color:#222">'
-            f'<p style="margin:0 0 4px">{label}</p>'
-            f'<p style="margin:0"><a href="{href}" style="color:#0a84ff;word-break:break-all">'
-            f"{url_text}</a></p>"
+            f'<p style="margin:0;word-break:break-all">{label} '
+            f'<a href="{href}" style="color:#0a84ff">{url_text}</a></p>'
             "</div>"
         )
     subject = html_lib.escape(content.subject or "")
@@ -135,10 +134,10 @@ def render_email_html(content: Message) -> str:
 def render_email_body(content: Message) -> str:
     """邮件纯文本正文。
 
-    有 url 时精简为「导航到」+ URL（两行，无其他字符）；无 url 时兜底标题 + 正文。
+    有 url 时精简为同一行「导航到 URL」，无其他字符；无 url 时兜底标题 + 正文。
     """
     if content.url:
-        return f"{content.url_label or '导航到'}\n{content.url}\n"
+        return f"{content.url_label or '导航到'} {content.url}\n"
     lines = [content.subject or "", "", content.text or ""]
     return "\n".join(lines).strip() + "\n"
 
