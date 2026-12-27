@@ -122,6 +122,12 @@
   }
   .toast.err { background: #b3261e; }
   .toast.ok { background: #1a7f37; }
+  .mail-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .mail-row select { flex: 1 1 220px; min-width: 0; }
+  .modal-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, .42); display: flex; align-items: center; justify-content: center; padding: 18px; z-index: 90; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); width: min(720px, 100%); max-height: calc(100vh - 36px); overflow: auto; padding: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, .25); }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .modal-head h2 { margin: 0; }
   .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
   .section-hint { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: currentColor; }
@@ -153,83 +159,12 @@
 
     <section class="card" id="card-mail-providers">
       <h2>邮件服务商 <span class="tag">按优先级自动降级</span></h2>
-      <p class="section-hint">可同时启用多个邮箱服务商：勾选后按列表从上到下依次尝试，高优先级发送失败/熔断时自动改用下一个备用。SMTP 凭证在下方「SMTP 配置」填写；QQ Agent 邮箱在「Agent 邮箱授权」完成授权。</p>
+      <p class="section-hint">点击「增加邮箱」新增一行并选择服务商；列表从上到下依次尝试，高优先级发送失败/熔断时自动改用下一个备用。点击每行的「设置」打开对应服务商的邮箱设置卡片（不再在主页展开）。</p>
       <div id="mail-providers"></div>
       <div class="inline" style="margin-top: 10px">
-        <button id="btn-save-mail" class="btn primary" type="button">保存优先级</button>
+        <button id="btn-add-mail" class="btn" type="button">＋ 增加邮箱</button>
+        <button id="btn-save-mail" class="btn primary" type="button">保存邮箱列表</button>
         <span class="muted">当前生效：<span id="mail-order-now">—</span></span>
-      </div>
-    </section>
-
-    <section class="card" id="card-smtp">
-      <h2>SMTP 配置 <span class="tag">通用 SMTP 服务商凭证</span></h2>
-      <p class="section-hint">启用「通用 SMTP」服务商时填写。密码/授权码回显为 <code>***</code>，保持不变则不会被覆盖。</p>
-      <div class="row">
-        <div class="field">
-          <label for="m-host">SMTP 服务器</label>
-          <input id="m-host" type="text" placeholder="smtp.qq.com" />
-        </div>
-        <div class="field">
-          <label for="m-port">端口</label>
-          <input id="m-port" type="number" min="1" max="65535" placeholder="465" />
-        </div>
-      </div>
-      <div class="row">
-        <div class="field">
-          <label for="m-security">加密方式</label>
-          <select id="m-security">
-            <option value="ssl">SSL（465）</option>
-            <option value="starttls">STARTTLS（587）</option>
-            <option value="none">不加密</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="m-from-addr">发件人邮箱</label>
-          <input id="m-from-addr" type="text" placeholder="name@example.com" />
-        </div>
-      </div>
-      <div class="row">
-        <div class="field">
-          <label for="m-username">用户名</label>
-          <input id="m-username" type="text" placeholder="通常与发件人邮箱相同" />
-        </div>
-        <div class="field">
-          <label for="m-password">密码 / 授权码（回显 ***）</label>
-          <input id="m-password" type="password" autocomplete="new-password" />
-        </div>
-      </div>
-      <div class="row">
-        <div class="field">
-          <label for="m-from-name">发件人昵称</label>
-          <input id="m-from-name" type="text" maxlength="64" />
-        </div>
-      </div>
-      <button id="btn-save-smtp" class="btn primary" type="button">保存 SMTP 配置</button>
-    </section>
-
-    <section class="card" id="card-agent">
-      <h2>Agent 邮箱授权 <span class="tag" id="agent-tag">…</span></h2>
-      <p class="section-hint">QQ Agent 邮箱（agent.qq.com，如 carplaybot@agent.qq.com）在插件内完成 OAuth 设备码授权：点「授权 Agent 邮箱」后展示授权链接与二维码，用手机扫码或复制链接到浏览器打开并在腾讯页面确认；插件后台自动轮询并保存令牌（插件数据目录、自动刷新）。</p>
-      <div id="agent-status" class="muted">加载中…</div>
-      <div id="agent-login" class="hidden" style="margin-top: 12px">
-        <div class="inline" style="align-items: flex-start; gap: 16px">
-          <div id="agent-qr" class="qr"></div>
-          <div class="grow" style="flex: 1 1 320px; min-width: 0">
-            <div class="field">
-              <label for="agent-url">授权链接（浏览器打开后按腾讯页面提示完成微信扫码/确认）</label>
-              <textarea id="agent-url" class="url" readonly></textarea>
-            </div>
-            <div class="inline" style="margin-bottom: 6px">
-              <button id="btn-agent-copy" class="btn sm" type="button">复制授权链接</button>
-              <span id="agent-code" class="muted"></span>
-            </div>
-            <p id="agent-hint" class="muted" style="margin: 0"></p>
-          </div>
-        </div>
-      </div>
-      <div class="inline" style="margin-top: 10px">
-        <button id="btn-agent-start" class="btn primary" type="button">授权 Agent 邮箱</button>
-        <button id="btn-agent-logout" class="btn" type="button">解除授权</button>
       </div>
     </section>
 
@@ -259,7 +194,7 @@
           <tbody id="channels-body"></tbody>
         </table>
       </div>
-      <div id="channels-empty" class="empty hidden">未构建任何邮件通道（可在上方「邮件服务商」勾选服务商并填写对应凭证）。</div>
+      <div id="channels-empty" class="empty hidden">未构建任何邮件通道（可在上方「邮件服务商」添加邮箱并点击「设置」填写对应凭证）。</div>
       <div class="result">
         <h2 style="margin-bottom: 8px">发送测试消息</h2>
         <div class="inline">
@@ -358,6 +293,87 @@
     </section>
   </main>
 </div>
+
+<!-- 邮箱设置弹窗卡片：QQ Agent 邮箱 / 通用 SMTP 共用，点击服务商行的「设置」打开 -->
+<div id="modal-mask" class="modal-mask hidden">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <h2 id="modal-title">邮箱设置</h2>
+      <button id="btn-modal-close" class="btn sm" type="button">关闭</button>
+    </div>
+    <div id="panel-smtp" class="hidden">
+      <h2>SMTP 配置 <span class="tag">通用 SMTP 服务商凭证</span></h2>
+      <p class="section-hint">启用「通用 SMTP」服务商时填写。密码/授权码回显为 <code>***</code>，保持不变则不会被覆盖。</p>
+      <div class="row">
+        <div class="field">
+          <label for="m-host">SMTP 服务器</label>
+          <input id="m-host" type="text" placeholder="smtp.qq.com" />
+        </div>
+        <div class="field">
+          <label for="m-port">端口</label>
+          <input id="m-port" type="number" min="1" max="65535" placeholder="465" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-security">加密方式</label>
+          <select id="m-security">
+            <option value="ssl">SSL（465）</option>
+            <option value="starttls">STARTTLS（587）</option>
+            <option value="none">不加密</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="m-from-addr">发件人邮箱</label>
+          <input id="m-from-addr" type="text" placeholder="name@example.com" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-username">用户名</label>
+          <input id="m-username" type="text" placeholder="通常与发件人邮箱相同" />
+        </div>
+        <div class="field">
+          <label for="m-password">密码 / 授权码（回显 ***）</label>
+          <input id="m-password" type="password" autocomplete="new-password" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="m-from-name">发件人昵称</label>
+          <input id="m-from-name" type="text" maxlength="64" />
+        </div>
+      </div>
+      <button id="btn-save-smtp" class="btn primary" type="button">保存 SMTP 配置</button>
+    </div>
+    <div id="panel-agently" class="hidden">
+      <h2>Agent 邮箱授权 <span class="tag" id="agent-tag">…</span></h2>
+      <p class="section-hint">QQ Agent 邮箱（agent.qq.com，如 carplaybot@agent.qq.com）在插件内完成 OAuth 设备码授权：点「授权 Agent 邮箱」后展示授权链接与二维码，用手机扫码或复制链接到浏览器打开并在腾讯页面确认；插件后台自动轮询并保存令牌（插件数据目录、自动刷新）。</p>
+      <div id="agent-status" class="muted">加载中…</div>
+      <div id="agent-login" class="hidden" style="margin-top: 12px">
+        <div class="inline" style="align-items: flex-start; gap: 16px">
+          <div id="agent-qr" class="qr"></div>
+          <div class="grow" style="flex: 1 1 320px; min-width: 0">
+            <div class="field">
+              <label for="agent-url">授权链接（浏览器打开后按腾讯页面提示完成微信扫码/确认）</label>
+              <textarea id="agent-url" class="url" readonly></textarea>
+            </div>
+            <div class="inline" style="margin-bottom: 6px">
+              <button id="btn-agent-copy" class="btn sm" type="button">复制授权链接</button>
+              <span id="agent-code" class="muted"></span>
+            </div>
+            <p id="agent-hint" class="muted" style="margin: 0"></p>
+          </div>
+        </div>
+      </div>
+      <div class="inline" style="margin-top: 10px">
+        <button id="btn-agent-start" class="btn primary" type="button">授权 Agent 邮箱</button>
+        <button id="btn-agent-logout" class="btn" type="button">解除授权</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <script src="/api/plugin/page/bridge-sdk.js"></script>
@@ -366,7 +382,7 @@
   "use strict";
   var bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, refreshing: false, mailOrder: null, mailEnabled: {}, mailDirty: false };
+  var state = { data: null, refreshing: false, mailRows: null, mailDirty: false };
   var toastTimer = null;
 
   function esc(value) {
@@ -404,56 +420,105 @@
 
   function providerLabel(key) { return MAIL_PROVIDER_LABEL[key] || key; }
 
-  // 邮件服务商优先级编辑：state.mailOrder 为界面展示顺序（含未启用项），state.mailEnabled 记录勾选
+  function providerOptions(current) {
+    return '<option value="">请选择邮件服务商…</option>' + MAIL_PROVIDER_DEFAULT_ORDER.map(function (k) {
+      return '<option value="' + esc(k) + '"' + (current === k ? " selected" : "") + ">" + esc(providerLabel(k)) + "</option>";
+    }).join("");
+  }
+
+  // 邮件服务商列表编辑：state.mailRows 每行一个邮箱 [{provider}]，行顺序即优先级
   function renderMailProviders(active) {
     var activeList = (active || []).filter(function (k) { return !!MAIL_PROVIDER_LABEL[k]; });
-    if (!state.mailDirty || !state.mailOrder) {
-      state.mailEnabled = {};
-      activeList.forEach(function (k) { state.mailEnabled[k] = true; });
-      state.mailOrder = activeList.concat(MAIL_PROVIDER_DEFAULT_ORDER.filter(function (k) {
-        return activeList.indexOf(k) < 0;
-      }));
+    if (!state.mailDirty || !state.mailRows) {
+      state.mailRows = activeList.map(function (k) { return { provider: k }; });
     }
-    var effective = state.mailOrder.filter(function (k) { return !!state.mailEnabled[k]; });
-    $("mail-order-now").textContent = effective.length
+    var effective = state.mailRows.filter(function (r) { return !!r.provider; }).map(function (r) { return r.provider; });
+    $("mail-order-now").textContent = (effective.length
       ? effective.map(providerLabel).join(" → ")
-      : "未启用（自动发送不可用）";
+      : "未启用（自动发送不可用）") + (state.mailDirty ? "（未保存）" : "");
     var box = $("mail-providers");
+    if (!state.mailRows.length) {
+      box.innerHTML = '<div class="empty">尚未添加邮箱，点击下方「＋ 增加邮箱」选择邮件服务商。</div>';
+      return;
+    }
     var pr = 0;
-    box.innerHTML = state.mailOrder.map(function (k, idx) {
-      var on = !!state.mailEnabled[k];
-      var prio = on ? '<span class="tag">优先级 ' + (++pr) + "</span>" : '<span class="tag">未启用</span>';
-      return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border, #d0d7de);border-radius:8px;margin-bottom:8px">' +
-        '<label class="check" style="flex:1;min-width:0"><input type="checkbox" data-provider="' + esc(k) + '"' + (on ? " checked" : "") + "> " + esc(providerLabel(k)) + "</label>" +
+    box.innerHTML = state.mailRows.map(function (row, idx) {
+      var k = row.provider || "";
+      var prio = k ? '<span class="tag">优先级 ' + (++pr) + "</span>" : '<span class="tag">未选择</span>';
+      return '<div class="mail-row">' +
         prio +
-        '<button class="btn sm" type="button" data-move="up" data-key="' + esc(k) + '"' + (idx === 0 ? " disabled" : "") + ">↑</button>" +
-        '<button class="btn sm" type="button" data-move="down" data-key="' + esc(k) + '"' + (idx === state.mailOrder.length - 1 ? " disabled" : "") + ">↓</button>" +
+        '<select data-provider-select="' + idx + '" aria-label="邮件服务商">' + providerOptions(k) + "</select>" +
+        '<button class="btn sm" type="button" data-mail-settings="' + idx + '"' + (k ? "" : " disabled") + ">设置</button>" +
+        '<button class="btn sm" type="button" data-move="up" data-row="' + idx + '"' + (idx === 0 ? " disabled" : "") + ">↑</button>" +
+        '<button class="btn sm" type="button" data-move="down" data-row="' + idx + '"' + (idx === state.mailRows.length - 1 ? " disabled" : "") + ">↓</button>" +
+        '<button class="btn sm danger" type="button" data-remove="' + idx + '">删除</button>' +
         "</div>";
     }).join("");
-    Array.prototype.forEach.call(box.querySelectorAll("[data-provider]"), function (cb) {
-      cb.addEventListener("change", function () {
-        state.mailEnabled[cb.getAttribute("data-provider")] = cb.checked;
+    Array.prototype.forEach.call(box.querySelectorAll("[data-provider-select]"), function (sel) {
+      sel.addEventListener("change", function () {
+        var i = Number(sel.getAttribute("data-provider-select"));
+        if (!state.mailRows[i]) return;
+        state.mailRows[i].provider = sel.value;
         state.mailDirty = true;
         renderMailProviders(null);
       });
     });
+    Array.prototype.forEach.call(box.querySelectorAll("[data-mail-settings]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var i = Number(btn.getAttribute("data-mail-settings"));
+        var row = state.mailRows[i];
+        if (row && row.provider) openSettingsModal(row.provider);
+      });
+    });
     Array.prototype.forEach.call(box.querySelectorAll("[data-move]"), function (btn) {
       btn.addEventListener("click", function () {
-        moveMailProvider(btn.getAttribute("data-key"), btn.getAttribute("data-move"));
+        moveMailRow(Number(btn.getAttribute("data-row")), btn.getAttribute("data-move"));
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll("[data-remove]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var i = Number(btn.getAttribute("data-remove"));
+        state.mailRows.splice(i, 1);
+        state.mailDirty = true;
+        renderMailProviders(null);
       });
     });
   }
 
-  function moveMailProvider(key, dir) {
-    var order = state.mailOrder || [];
-    var i = order.indexOf(key);
-    var j = dir === "up" ? i - 1 : i + 1;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    var tmp = order[i];
-    order[i] = order[j];
-    order[j] = tmp;
+  function moveMailRow(index, dir) {
+    var rows = state.mailRows || [];
+    var j = dir === "up" ? index - 1 : index + 1;
+    if (index < 0 || j < 0 || index >= rows.length || j >= rows.length) return;
+    var tmp = rows[index];
+    rows[index] = rows[j];
+    rows[j] = tmp;
     state.mailDirty = true;
     renderMailProviders(null);
+  }
+
+  function addMailRow() {
+    if (!state.mailRows) state.mailRows = [];
+    state.mailRows.push({ provider: "" });
+    state.mailDirty = true;
+    renderMailProviders(null);
+  }
+
+  // ---------- 邮箱设置弹窗卡片（QQ Agent 邮箱 / 通用 SMTP 共用） ----------
+  function openSettingsModal(provider) {
+    var isAgent = provider === "agently";
+    $("modal-title").textContent = isAgent ? "QQ Agent 邮箱设置" : "通用 SMTP 设置";
+    $("panel-agently").classList.toggle("hidden", !isAgent);
+    $("panel-smtp").classList.toggle("hidden", isAgent);
+    $("modal-mask").classList.remove("hidden");
+    if (isAgent) {
+      refreshAgent(true);
+    } else if (state.data) {
+      fillForms(state.data.config || {}, state.data.plugin || {});
+    }
+  }
+
+  function closeSettingsModal() {
+    $("modal-mask").classList.add("hidden");
   }
 
   async function postConfig(btn, payload) {
@@ -473,8 +538,21 @@
   }
 
   async function saveMailProviders() {
+    var rows = state.mailRows || [];
+    if (rows.some(function (r) { return !r.provider; })) {
+      toast("请为新增的邮箱选择服务商（或删除该行）", "err");
+      return;
+    }
+    var value = rows.map(function (r) { return r.provider; });
+    var seen = {};
+    for (var i = 0; i < value.length; i++) {
+      if (seen[value[i]]) {
+        toast("同一邮件服务商只能添加一次，请删除重复行", "err");
+        return;
+      }
+      seen[value[i]] = true;
+    }
     var btn = $("btn-save-mail");
-    var value = (state.mailOrder || []).filter(function (k) { return !!state.mailEnabled[k]; });
     btn.disabled = true;
     try {
       var res = await bridge.apiPost("config", { path: "mail.providers", value: value });
@@ -917,6 +995,14 @@
 
   function bindEvents() {
     $("btn-refresh").addEventListener("click", function () { refresh(false); });
+    $("btn-add-mail").addEventListener("click", addMailRow);
+    $("btn-modal-close").addEventListener("click", closeSettingsModal);
+    $("modal-mask").addEventListener("click", function (ev) {
+      if (ev.target === $("modal-mask")) closeSettingsModal();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !$("modal-mask").classList.contains("hidden")) closeSettingsModal();
+    });
     $("btn-agent-start").addEventListener("click", startAgentAuth);
     $("btn-agent-logout").addEventListener("click", logoutAgentAuth);
     $("btn-agent-copy").addEventListener("click", async function () {

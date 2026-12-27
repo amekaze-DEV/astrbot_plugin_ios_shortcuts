@@ -82,18 +82,33 @@ def test_manager_page_html_exists_and_uses_bridge():
     assert html.index('id="card-mail-providers"') < html.index('id="module-navigation"')
     assert "grid-template-columns: minmax(0, 1fr)" in html
     assert "span2" not in html
-    # 邮件服务设置：SMTP 表单 / 发送限制 / 导航设置
+    # 邮件服务设置：SMTP 表单 / 发送限制 / 导航设置（SMTP 与 Agent 设置改为弹窗卡片，不在主页展开）
     for marker in (
         'id="btn-save-smtp"',
         'id="btn-save-limits"',
         'id="btn-save-nav"',
-        'id="card-smtp"',
         'id="card-nav"',
+        'id="modal-mask"',
+        'id="panel-smtp"',
+        'id="panel-agently"',
+        'id="btn-add-mail"',
+        "data-provider-select",
+        "data-mail-settings",
+        "data-remove",
+        "增加邮箱",
+        "邮箱设置",
+        "QQ Agent 邮箱设置",
+        "通用 SMTP 设置",
         "mail.smtp.host",
         "navigation.name",
         "mail.providers",
     ):
         assert marker in html, f"页面缺少: {marker}"
+    # SMTP / Agent 邮箱设置不再作为主页卡片平铺
+    assert 'id="card-smtp"' not in html and 'id="card-agent"' not in html
+    # 列表行支持添加、选择服务商、设置、上下移动与删除
+    for marker in ("providerOptions", "addMailRow", "moveMailRow", "openSettingsModal"):
+        assert marker in html, f"页面缺少脚本逻辑: {marker}"
     # 已移除：高级配置窗口、阿里云 DirectMail、腾讯云 SES
     assert "高级配置" not in html
     assert "config-json" not in html and "btn-save-adv" not in html
