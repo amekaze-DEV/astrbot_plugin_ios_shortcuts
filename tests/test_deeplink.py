@@ -69,6 +69,38 @@ def test_amap_route_and_loc_and_search_links():
     assert _query(poi)["name"] == ["西湖"]
 
 
+def test_route_links_without_coords_use_name_planning():
+    """AI 兜底只提取到名称/地址（无坐标）时，三家都能生成路线规划链接。"""
+    intent = Intent("route", "amap", name="西湖", mode="car")
+    links = contract.build_deep_links(intent)
+
+    # 高德：dname 承担终点搜索，dlat/dlon 留空
+    aq = _query(links["amap"])
+    assert links["amap"].startswith("iosamap://path?")
+    assert aq["dname"] == ["西湖"] and aq["dlat"] == [""] and aq["dlon"] == [""]
+    assert aq["t"] == ["0"]
+
+    # 百度：destination=name:西湖，起点为我的位置
+    bq = _query(links["baidu"])
+    assert links["baidu"].startswith("baidumap://map/direction?")
+    assert bq["destination"] == ["name:西湖"]
+    assert bq["origin"] == ["我的位置"]
+    assert bq["mode"] == ["driving"] and bq["coord_type"] == ["bd09ll"]
+
+    # 腾讯：routeplan 只带 to 名称（无 tocoord）
+    qq = _query(links["qqmap"])
+    assert links["qqmap"].startswith("qqmap://map/routeplan?")
+    assert qq["to"] == ["西湖"] and "tocoord" not in qq and qq["type"] == ["drive"]
+
+    # 出行方式映射 & 仅 addr 也可生成
+    walk = Intent("route", "baidu", name="西湖", mode="walk")
+    assert _query(contract.build_deep_links(walk)["baidu"])["mode"] == ["walking"]
+    addr_only = Intent("route", "qqmap", addr="杭州市西湖区龙井路1号")
+    assert _query(contract.build_deep_links(addr_only)["qqmap"])["to"] == [
+        "杭州市西湖区龙井路1号"
+    ]
+
+
 def test_baidu_links_use_bd09_and_official_paths():
     baidu = Intent(
         "nav",

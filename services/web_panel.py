@@ -159,7 +159,7 @@ async def build_status(plugin) -> dict[str, Any]:
             "version": PLUGIN_VERSION,
             "disabled": bool(plugin.disabled),
             "shortcut_name": str(cfg.get("navigation.name", "") or ""),
-            "default_app": str(cfg.get("navigation.default_app", "auto") or "auto"),
+            "default_app": str(cfg.get("navigation.default_app", "amap") or "amap"),
             "default_mode": str(cfg.get("navigation.default_mode", "car") or "car"),
             "auto_trigger": cfg.get_bool("navigation.auto_trigger", True),
             "group_enabled": cfg.get_bool("navigation.group_enabled", False),

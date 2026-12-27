@@ -231,19 +231,18 @@
 
     <section class="card" id="card-nav">
       <h2>导航设置</h2>
-      <p class="section-hint">控制导航标签（导航邮件主题前缀）、默认地图 App 与出行方式，以及收到地图分享时是否自动发送。</p>
+      <p class="section-hint">高德 / 百度 / 腾讯地图分享会自动按来源 App 生成对应链接；其它地图 App 或地址分享（如 Apple 地图、Google 地图、地址文本）由 AI 兜底解析，并转写为「默认导航 App」的路线规划链接。</p>
       <div class="row">
         <div class="field">
           <label for="q-name">标签名（导航邮件主题前缀，如 [地图直达]）</label>
           <input id="q-name" type="text" maxlength="64" />
         </div>
         <div class="field">
-          <label for="q-app">默认地图 App</label>
+          <label for="q-app">默认导航 App（非受支持来源 / AI 兜底时使用）</label>
           <select id="q-app">
-            <option value="auto">自动</option>
-            <option value="amap">高德</option>
-            <option value="baidu">百度</option>
-            <option value="qqmap">腾讯</option>
+            <option value="amap">高德地图（默认）</option>
+            <option value="baidu">百度地图</option>
+            <option value="qqmap">腾讯地图</option>
           </select>
         </div>
       </div>
@@ -261,6 +260,7 @@
       <div class="inline" style="margin-bottom: 10px">
         <label class="check"><input id="q-auto" type="checkbox" /> 收到地图分享自动触发发送</label>
         <label class="check"><input id="q-group" type="checkbox" /> 响应群聊消息</label>
+        <label class="check"><input id="q-ai-fallback" type="checkbox" /> 其它地图 / 地址分享由 AI 兜底解析为默认 App 路线规划</label>
       </div>
       <button id="btn-save-nav" class="btn primary" type="button">保存导航设置</button>
     </section>
@@ -597,7 +597,8 @@
         "navigation.default_app": $("q-app").value,
         "navigation.default_mode": $("q-mode").value,
         "navigation.auto_trigger": $("q-auto").checked,
-        "navigation.group_enabled": $("q-group").checked
+        "navigation.group_enabled": $("q-group").checked,
+        "navigation.ai_fallback": $("q-ai-fallback").checked
       }
     });
   }
@@ -649,9 +650,12 @@
     // 导航模块：导航设置
     set("q-name", nav.name || p.shortcut_name || "");
     set("q-mode", p.default_mode || nav.default_mode || "car");
-    set("q-app", p.default_app || nav.default_app || "auto");
+    var defaultApp = p.default_app || nav.default_app || "amap";
+    if (defaultApp === "auto" || ["amap", "baidu", "qqmap"].indexOf(defaultApp) < 0) defaultApp = "amap";
+    set("q-app", defaultApp);
     check("q-auto", nav.auto_trigger);
     check("q-group", nav.group_enabled);
+    check("q-ai-fallback", nav.ai_fallback !== false);
   }
 
   function renderBanner(issues) {

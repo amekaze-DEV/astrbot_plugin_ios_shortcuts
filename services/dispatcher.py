@@ -17,6 +17,7 @@ from ..channels.base import Message
 from ..core.intent import APP_LABELS, TYPE_LABELS, Intent, display_name
 from ..core.redact import redact_text
 from ..rules.base import RuleRegistry, ShortLinkResolver
+from .ai_fallback import AiLocationParser
 from .binder import Binder, Contact
 from .config_manager import ConfigManager
 from .delivery import DeliveryResult, DeliveryService
@@ -48,6 +49,7 @@ class Dispatcher:
         *,
         clock=time.time,
         logger: logging.Logger | None = None,
+        ai_parser: AiLocationParser | None = None,
     ) -> None:
         self.registry = registry
         self.resolver = resolver
@@ -56,28 +58,32 @@ class Dispatcher:
         self.config = config
         self._clock = clock
         self._logger = logger or logging.getLogger(__name__)
-        # 两个职责模块：导航解析与邮件发送互不依赖，由本编排层组合
+        # 两个职责模块：导航解析（含 AI 兜底）与邮件发送互不依赖，由本编排层组合
         self.navigation = NavigationService(
-            registry, resolver, config, logger=self._logger
+            registry,
+            resolver,
+            config,
+            logger=self._logger,
+            ai_parser=ai_parser,
         )
         self.mail = MailService(binder, delivery, config, logger=self._logger)
 
     # ---------- 导航模块委托（兼容既有调用方） ----------
     async def parse_text(
-        self, text: str
+        self, text: str, *, umo: str | None = None
     ) -> tuple[Intent | None, str | None, str | None]:
         """解析文本/链接为 Intent。返回 (intent, error, rule_name)。"""
-        return await self.navigation.parse_text(text)
+        return await self.navigation.parse_text(text, umo=umo)
 
     def build_url(self, intent: Intent) -> str:
-        """生成分享来源 App 对应的 iOS 功能 URL（Deep Link，如 iosamap://…）。"""
+        """生成目标 App 对应的 iOS 功能 URL（Deep Link，如 iosamap://…）。"""
         return self.navigation.build_url(intent)
 
     async def parse_only(
-        self, text: str
+        self, text: str, *, umo: str | None = None
     ) -> tuple[Intent | None, str | None, str | None]:
         """仅解析并生成 iOS 功能 URL，不发送（/sc parse 用）。"""
-        return await self.navigation.parse_only(text)
+        return await self.navigation.parse_only(text, umo=umo)
 
     def build_message(
         self, intent: Intent, contact: Contact, shortcut_name: str | None = None
@@ -94,13 +100,19 @@ class Dispatcher:
         is_private: bool = True,
         mentioned: bool = False,
         is_admin: bool = False,
+        umo: str | None = None,
     ) -> HandleOutcome:
-        """处理一条 IM 消息（非指令）。未命中规则返回 matched=False，调用方应静默忽略。"""
+        """处理一条 IM 消息（非指令）。
+
+        命中受支持地图规则 → 按来源 App 生成导航链接；未命中但像位置分享/地址且开启
+        AI 兜底 → 交给 AI 解析并转写为默认导航 App 路线规划链接；其余消息静默忽略。
+        """
         trace_id = uuid.uuid4().hex[:8]
         body = (text or "").strip()
         if not body:
             return HandleOutcome(trace_id=trace_id)
-        if not self.registry.candidates(body):
+        has_rules = bool(self.registry.candidates(body))
+        if not has_rules and not self.navigation.ai_eligible(body):
             return HandleOutcome(trace_id=trace_id)
 
         # 群聊限制（导航模块的触发策略）
@@ -113,7 +125,22 @@ class Dispatcher:
             ):
                 return HandleOutcome(trace_id=trace_id)
 
-        intent, error, rule_name = await self.navigation.parse_text(body)
+        need_bind_msg = (
+            "您还未绑定收件邮箱。请先发送：/sc bind 你的邮箱\n"
+            "（例如 /sc bind name@example.com，按提示输入验证码完成绑定）"
+        )
+        # 仅 AI 兜底的输入：先查绑定再调用模型，避免未绑定用户浪费 AI 调用
+        if not has_rules:
+            binding = await self.binder.get_binding(identity)
+            if binding is None or not binding.is_bound:
+                return HandleOutcome(
+                    matched=True,
+                    needs_bind=True,
+                    user_message=need_bind_msg,
+                    trace_id=trace_id,
+                )
+
+        intent, error, rule_name = await self.navigation.parse_text(body, umo=umo)
         if intent is None:
             self._logger.info(
                 "trace=%s rule=%s parse_failed error=%s",
@@ -129,19 +156,17 @@ class Dispatcher:
                 trace_id=trace_id,
             )
 
-        binding = await self.binder.get_binding(identity)
-        if binding is None or not binding.is_bound:
-            return HandleOutcome(
-                matched=True,
-                rule=rule_name,
-                intent=intent,
-                needs_bind=True,
-                user_message=(
-                    "您还未绑定收件邮箱。请先发送：/sc bind 你的邮箱\n"
-                    "（例如 /sc bind name@example.com，按提示输入验证码完成绑定）"
-                ),
-                trace_id=trace_id,
-            )
+        if has_rules:
+            binding = await self.binder.get_binding(identity)
+            if binding is None or not binding.is_bound:
+                return HandleOutcome(
+                    matched=True,
+                    rule=rule_name,
+                    intent=intent,
+                    needs_bind=True,
+                    user_message=need_bind_msg,
+                    trace_id=trace_id,
+                )
 
         if not self.config.get_bool("navigation.auto_trigger", True) and not is_admin:
             return HandleOutcome(

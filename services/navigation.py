@@ -1,5 +1,12 @@
 """导航模块：地图分享解析 → 统一 Intent → iOS 导航 Deep Link → 导航邮件内容。
 
+解析策略：
+    - 受支持应用（高德 / 百度 / 腾讯地图）分享：由对应内置规则解析，并按「分享来源 App」
+      自动分配目标 App，不受 navigation.default_app 影响；
+    - 非受支持来源（其它地图 App 分享链接、地址文本等）或规则解析失败：若启用
+      navigation.ai_fallback，则交给当前对话模型（AI）兜底提取目的地，并转写为
+      navigation.default_app（默认高德）的「路线规划」Deep Link。
+
 本模块只负责「导航地址解析与导航邮件内容构建」，不感知邮件通道、凭证、绑定与投递；
 邮件发送由 services/mail_service.py 负责，Dispatcher 仅做编排。
 """
@@ -8,12 +15,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 
 from ..channels.base import Message, render_email_html
 from ..core import contract
 from ..core.intent import (
     APP_LABELS,
     MODE_LABELS,
+    NAV_APPS,
     TYPE_LABELS,
     Coord,
     Intent,
@@ -21,14 +30,26 @@ from ..core.intent import (
 )
 from ..core.redact import redact_text
 from ..rules.base import ParseContext, RuleRegistry, ShortLinkError, ShortLinkResolver
+from .ai_fallback import AI_RULE_NAME, AiLocationParser
 from .binder import Contact
 from .config_manager import ConfigManager
 
 DEFAULT_LABEL = "地图直达"
+DEFAULT_APP = "amap"
+
+# 非受支持来源（其它地图/地址分享）判定：URL、导航/地址语义或地址样式文本
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_NAV_HINT_RE = re.compile(
+    r"(?:导航|路线规划|怎么去|怎么走|前往|目的地|地址\s*[:：]|位置\s*[:：]|定位\s*[:：]|分享.*位置|途经|顺路)"
+)
+_ADDRESS_RE = re.compile(
+    r"(?:[\u4e00-\u9fa5]{2,}(?:省|市|区|县|镇|街道|大道|路|街|巷|弄|小区|大厦|广场|中心|机场|车站|医院|学校|公园|景区|酒店))"
+    r"|(?:\d+\s*(?:号|弄|栋|幢|单元))"
+)
 
 
 class NavigationService:
-    """导航地址解析（规则匹配 / 短链解析 / 深链生成）与导航邮件内容构建。"""
+    """导航地址解析（规则匹配 / 短链解析 / AI 兜底 / 深链生成）与导航邮件内容构建。"""
 
     def __init__(
         self,
@@ -37,11 +58,13 @@ class NavigationService:
         config: ConfigManager,
         *,
         logger: logging.Logger | None = None,
+        ai_parser: AiLocationParser | None = None,
     ) -> None:
         self.registry = registry
         self.resolver = resolver
         self.config = config
         self._logger = logger or logging.getLogger(__name__)
+        self.ai_parser = ai_parser
 
     # ---------- 导航配置 ----------
     def apply_rules_config(self) -> None:
@@ -51,15 +74,24 @@ class NavigationService:
             self.config.get_list("navigation.disabled_rules", [])
         )
 
+    def default_app(self) -> str:
+        """默认导航 App（高德/百度/腾讯，缺省高德；旧值 auto 按高德处理）。"""
+        value = (
+            str(self.config.get("navigation.default_app", DEFAULT_APP) or "")
+            .strip()
+            .lower()
+        )
+        return value if value in NAV_APPS else DEFAULT_APP
+
+    def default_mode(self) -> str:
+        value = str(self.config.get("navigation.default_mode", "car") or "car").strip()
+        return value if value in MODE_LABELS else "car"
+
     def parse_context(self) -> ParseContext:
         return ParseContext(
             resolver=self.resolver,
-            default_app=str(
-                self.config.get("navigation.default_app", "auto") or "auto"
-            ),
-            default_mode=str(
-                self.config.get("navigation.default_mode", "car") or "car"
-            ),
+            default_app=self.default_app(),
+            default_mode=self.default_mode(),
         )
 
     def shortcut_name(self, shortcut_name: str | None = None) -> str:
@@ -68,23 +100,78 @@ class NavigationService:
         ).strip()
         return name or DEFAULT_LABEL
 
+    # ---------- AI 兜底判定 ----------
+    @staticmethod
+    def looks_like_location_input(text: str) -> bool:
+        """粗筛：像其它地图分享链接 / 导航 / 地址的文本（避免普通聊天触发 AI）。"""
+        body = (text or "").strip()
+        if not body:
+            return False
+        if _URL_RE.search(body):
+            return True
+        if _NAV_HINT_RE.search(body):
+            return True
+        return bool(_ADDRESS_RE.search(body))
+
+    def ai_eligible(self, text: str) -> bool:
+        """是否进入 AI 兜底：启用 navigation.ai_fallback 且内容像位置分享/地址。"""
+        if not self.config.get_bool("navigation.ai_fallback", True):
+            return False
+        return self.looks_like_location_input(text)
+
+    async def _parse_via_ai(
+        self, body: str, *, umo: str | None = None
+    ) -> tuple[Intent | None, str | None]:
+        """调用 AI 兜底解析，并把目的地转成默认导航 App 的「路线规划」Intent。"""
+        parser = self.ai_parser
+        if parser is None or not parser.available:
+            return None, "AI 兜底不可用：未配置可用的对话模型（LLM Provider）"
+        location, error = await parser.parse(body, umo=umo)
+        if location is None:
+            return None, error or "AI 兜底未能识别出有效目的地"
+        app = self.default_app()
+        mode = location.mode if location.mode in MODE_LABELS else self.default_mode()
+        to = (
+            Coord(location.lat, location.lng, location.sys)
+            if location.lat is not None and location.lng is not None
+            else None
+        )
+        intent = Intent(
+            type="route",
+            app=app,
+            name=location.name,
+            addr=location.addr,
+            to=to,
+            mode=mode,
+            raw=body[:500],
+        )
+        errors = intent.validate()
+        if errors:
+            return None, "AI 兜底结果校验失败：" + "；".join(errors)
+        return intent, None
+
     # ---------- 地址解析 ----------
     async def parse_text(
-        self, text: str
+        self, text: str, *, umo: str | None = None
     ) -> tuple[Intent | None, str | None, str | None]:
-        """解析文本/链接为 Intent。返回 (intent, error, rule_name)。"""
+        """解析文本/链接为 Intent。返回 (intent, error, rule_name)。
+
+        - 受支持应用（高德/百度/腾讯）分享命中内置规则：按分享来源 App 分配（rule=规则名）；
+        - 其它来源/地址文本：走 AI 兜底，输出默认 App 的路线规划 Intent（rule="ai"）。
+        """
         body = (text or "").strip()
         if not body:
             return None, None, None
         candidates = self.registry.candidates(body)
-        if not candidates:
-            return None, None, None
-        ctx = self.parse_context()
-        default_app = ctx.default_app
+        default_app = self.default_app()
+        default_mode = self.default_mode()
         last_error: str | None = None
+        last_rule: str | None = None
+
         for rule in candidates:
+            last_rule = rule.name
             try:
-                intent = await rule.parse(body, ctx)
+                intent = await rule.parse(body, self.parse_context())
             except ShortLinkError as exc:
                 last_error = f"短链解析失败：{exc}"
                 continue
@@ -93,32 +180,41 @@ class NavigationService:
                 continue
             if intent is None:
                 continue
-            if intent.app == "auto" and default_app in ("amap", "baidu", "qqmap"):
+            # 仅当规则未指定 App（auto）时才使用默认导航 App；受支持分享来源 App 保持不变
+            if intent.app == "auto":
                 intent.app = default_app
             if intent.type in ("route", "nav") and not intent.mode:
-                default_mode = str(
-                    self.config.get("navigation.default_mode", "car") or "car"
-                )
-                intent.mode = default_mode if default_mode in MODE_LABELS else "car"
+                intent.mode = default_mode
             errors = intent.validate()
             if errors:
                 last_error = "解析结果校验失败：" + "；".join(errors)
                 continue
             return intent, None, rule.name
-        return None, last_error or "未能从分享内容中提取有效位置", candidates[0].name
+
+        # 无规则命中（非受支持来源）或规则均解析失败 → AI 兜底
+        if self.ai_eligible(body):
+            ai_intent, ai_error = await self._parse_via_ai(body, umo=umo)
+            if ai_intent is not None:
+                return ai_intent, None, AI_RULE_NAME
+            if not candidates:
+                return None, ai_error or "AI 兜底未能识别出有效目的地", None
+
+        if not candidates:
+            return None, None, None
+        return None, last_error or "未能从分享内容中提取有效位置", last_rule
 
     def build_url(self, intent: Intent) -> str:
-        """生成分享来源 App 对应的 iOS 功能 URL（Deep Link，如 iosamap://…）。"""
+        """生成目标 App 对应的 iOS 功能 URL（Deep Link，如 iosamap://…）。"""
         errors = intent.validate()
         if errors:
             raise ValueError("Intent 校验失败: " + "; ".join(errors))
         return contract.primary_deep_link(intent)
 
     async def parse_only(
-        self, text: str
+        self, text: str, *, umo: str | None = None
     ) -> tuple[Intent | None, str | None, str | None]:
         """仅解析并生成 iOS 功能 URL，不发送（/sc parse 用）。"""
-        intent, error, _rule = await self.parse_text(text)
+        intent, error, _rule = await self.parse_text(text, umo=umo)
         if intent is None:
             return None, None, error or "未匹配任何地图分享规则"
         try:

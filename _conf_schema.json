@@ -51,10 +51,11 @@
       },
       "default_app": {
         "type": "string",
-        "description": "默认地图 App（app=auto 时使用）",
-        "default": "auto",
-        "options": ["auto", "amap", "baidu", "qqmap"],
-        "labels": ["自动", "高德地图", "百度地图", "腾讯地图"]
+        "description": "默认导航 App（非受支持来源经 AI 兜底时生成该 App 的路线规划链接；高德/百度/腾讯分享仍按来源 App 生成）",
+        "default": "amap",
+        "options": ["amap", "baidu", "qqmap"],
+        "labels": ["高德地图（默认）", "百度地图", "腾讯地图"],
+        "hint": "高德/百度/腾讯地图分享会自动按分享链接所属 App 生成对应链接；其它地图或地址分享由 AI 兜底解析并转写为这里所选 App 的路线规划链接"
       },
       "default_mode": {
         "type": "string",
@@ -62,6 +63,11 @@
         "default": "car",
         "options": ["car", "walk", "ride", "bus"],
         "labels": ["驾车", "步行", "骑行", "公交"]
+      },
+      "ai_fallback": {
+        "type": "bool",
+        "description": "非受支持应用分享/地址文本由 AI 兜底解析为默认导航 App 路线规划链接（使用当前对话模型）",
+        "default": true
       },
       "auto_trigger": {
         "type": "bool",

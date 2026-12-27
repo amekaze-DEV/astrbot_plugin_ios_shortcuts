@@ -25,7 +25,11 @@ def test_schema_order_and_key_fields():
     assert "mail.agently.timeout_seconds" in flat
     assert flat["mail.smtp.password"].get("secret") is True
     assert "navigation.name" in flat
-    assert "navigation.default_app" in flat
+    assert flat["navigation.default_app"]["default"] == "amap"
+    assert flat["navigation.default_app"]["options"] == ["amap", "baidu", "qqmap"]
+    assert "auto" not in flat["navigation.default_app"]["options"]
+    assert flat["navigation.ai_fallback"]["type"] == "bool"
+    assert flat["navigation.ai_fallback"]["default"] is True
     assert "navigation.default_mode" in flat
     assert "navigation.auto_trigger" in flat
     assert "navigation.disabled_rules" in flat
@@ -167,6 +171,18 @@ def test_legacy_paths_fallback_for_old_config():
     legacy_none.pop("mail")
     legacy_none["channels"] = {"mail_provider": "none"}
     assert ConfigManager(legacy_none).mail_providers() == []
+
+
+def test_default_app_amap_and_legacy_auto_normalized():
+    # 缺省默认导航 App 为高德；旧的 auto 值读取时统一按高德处理且不报错
+    mgr = ConfigManager(make_config())
+    assert mgr.get("navigation.default_app") == "amap"
+    legacy = ConfigManager(make_config(navigation__default_app="auto"))
+    assert legacy.get("navigation.default_app") == "amap"
+    assert [i for i in legacy.validate() if i.level == "error"] == []
+    with pytest.raises(ValueError):
+        legacy.set("navigation.default_app", "auto")
+    assert legacy.set("navigation.default_app", "qqmap") == "qqmap"
 
 
 def test_invalid_options_and_numbers():

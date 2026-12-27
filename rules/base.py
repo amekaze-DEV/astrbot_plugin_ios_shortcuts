@@ -229,7 +229,7 @@ class ParseContext:
     """规则解析上下文：注入解析器与默认偏好，便于测试。"""
 
     resolver: ShortLinkResolver | None = None
-    default_app: str = "auto"
+    default_app: str = "amap"
     default_mode: str = "car"
 
     async def resolve(self, url: str) -> ResolvedLink:

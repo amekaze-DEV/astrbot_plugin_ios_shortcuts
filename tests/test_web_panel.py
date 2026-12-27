@@ -102,8 +102,15 @@ def test_manager_page_html_exists_and_uses_bridge():
         "mail.smtp.host",
         "navigation.name",
         "mail.providers",
+        'id="q-ai-fallback"',
+        "navigation.ai_fallback",
+        "默认导航 App",
+        "AI 兜底",
     ):
         assert marker in html, f"页面缺少: {marker}"
+    # 默认导航 App 不再提供“自动”选项，缺省高德
+    assert '<option value="auto">' not in html
+    assert '<option value="amap">高德地图（默认）</option>' in html
     # SMTP / Agent 邮箱设置不再作为主页卡片平铺
     assert 'id="card-smtp"' not in html and 'id="card-agent"' not in html
     # 列表行支持添加、选择服务商、设置、上下移动与删除
@@ -315,8 +322,9 @@ async def test_save_smtp_form_and_navigation_settings(monkeypatch, tmp_path):
             {
                 "updates": {
                     "navigation.name": "回家导航",
-                    "navigation.default_app": "amap",
+                    "navigation.default_app": "baidu",
                     "navigation.default_mode": "walk",
+                    "navigation.ai_fallback": False,
                     "navigation.auto_trigger": False,
                     "navigation.group_enabled": True,
                     "security.daily_limit": 80,
@@ -327,10 +335,17 @@ async def test_save_smtp_form_and_navigation_settings(monkeypatch, tmp_path):
         assert ok is True and data["disabled"] is False
         st = await build_status(plugin)
         assert st["plugin"]["shortcut_name"] == "回家导航"
-        assert st["plugin"]["default_app"] == "amap"
+        assert st["plugin"]["default_app"] == "baidu"
         assert st["plugin"]["default_mode"] == "walk"
         assert st["plugin"]["auto_trigger"] is False
         assert st["plugin"]["group_enabled"] is True
+        assert plugin.cfg.get_bool("navigation.ai_fallback", True) is False
+        # 不再接受旧值 auto
+        ok, msg, _data = await apply_config_updates(
+            plugin, {"path": "navigation.default_app", "value": "auto"}
+        )
+        assert ok is False and "可选" in msg
+        assert plugin.cfg.get("navigation.default_app") == "baidu"
     finally:
         await plugin.terminate()
 

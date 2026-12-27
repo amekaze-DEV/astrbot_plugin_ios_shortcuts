@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.intent import APPS, MODES
+from ..core.intent import MODES, NAV_APPS
 from ..core.redact import is_secret_key, mask_secret, redact_text
 
 # 支持的邮件服务商（与 _conf_schema.json 的 mail.providers 选项一致）
@@ -138,6 +138,9 @@ class ConfigManager:
                     break
         if val is _MISSING or val is None:
             return default
+        # 旧版默认值 auto 已废弃：统一按缺省「高德」处理（受支持来源仍按分享 App 分配）
+        if path == "navigation.default_app" and str(val).strip().lower() == "auto":
+            return "amap"
         return val
 
     def get_int(self, path: str, default: int = 0) -> int:
@@ -459,8 +462,11 @@ class ConfigManager:
             )
         elif len(name) > 64:
             err("navigation.name", "标签名不能超过 64 个字符")
-        if self.get("navigation.default_app", "auto") not in APPS:
-            err("navigation.default_app", f"默认地图 App 非法，可选 {APPS}")
+        if self.get("navigation.default_app", "amap") not in NAV_APPS:
+            err(
+                "navigation.default_app",
+                f"默认导航 App 非法，可选 {NAV_APPS}（不再支持 auto）",
+            )
         if self.get("navigation.default_mode", "car") not in MODES:
             err("navigation.default_mode", f"默认出行方式非法，可选 {MODES}")
 

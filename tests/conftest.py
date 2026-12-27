@@ -37,8 +37,9 @@ def make_config(**overrides: Any) -> dict[str, Any]:
         },
         "navigation": {
             "name": "地图直达",
-            "default_app": "auto",
+            "default_app": "amap",
             "default_mode": "car",
+            "ai_fallback": True,
             "auto_trigger": True,
             "group_enabled": False,
             "group_require_at": True,

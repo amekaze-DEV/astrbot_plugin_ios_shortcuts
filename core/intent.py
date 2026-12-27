@@ -16,6 +16,8 @@ from typing import Any
 
 INTENT_TYPES = ("loc", "route", "nav")
 APPS = ("amap", "baidu", "qqmap", "auto")
+# 默认导航 App 可选值（不再提供 auto：受支持来源按分享 App 分配，其它来源统一走默认 App）
+NAV_APPS = ("amap", "baidu", "qqmap")
 SYS_VALUES = ("gcj02", "bd09", "wgs84")
 MODES = ("car", "walk", "ride", "bus")
 
@@ -106,12 +108,16 @@ class Intent:
             errors.append("addr 必须为字符串")
         # 语义约束：
         # - loc 允许只有 name/addr（解析不到坐标时的降级），但至少要有一项
-        # - route/nav 必须要有目的地坐标 to
+        # - route/nav 优先使用目的地坐标 to；AI 兜底等场景可仅给 name/addr（按名称路线规划/搜索）
         if self.type == "loc":
             if self.to is None and not (self.name or self.addr):
                 errors.append("loc 至少需要 to 或 name/addr 之一")
-        elif self.type in ("route", "nav") and self.to is None:
-            errors.append(f"{self.type} 缺少目的地坐标 to")
+        elif (
+            self.type in ("route", "nav")
+            and self.to is None
+            and not (self.name or self.addr)
+        ):
+            errors.append(f"{self.type} 缺少目的地坐标 to 且未提供 name/addr")
         return errors
 
     def is_valid(self) -> bool:

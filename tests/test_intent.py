@@ -21,9 +21,12 @@ def test_intent_validate_rules():
         Intent("nav", "amap", "西湖", to=Coord(30.247, 120.149, "gcj02")).validate()
         == []
     )
-    # nav/route 必须有 to
-    assert Intent("nav", "amap", "西湖").validate()
-    assert Intent("route", "amap", name="x").validate()
+    # nav/route 有名称或地址时允许无坐标（AI 兜底按名称路线规划）；两者都没有则非法
+    assert Intent("nav", "amap", "西湖").validate() == []
+    assert Intent("route", "amap", name="x").validate() == []
+    assert Intent("route", "baidu", addr="杭州市西湖区").validate() == []
+    assert Intent("nav", "amap").validate()
+    assert Intent("route", "baidu").validate()
     # loc 允许只有名称或地址（无坐标降级）
     assert Intent("loc", "amap", name="西湖").validate() == []
     assert Intent("loc", "baidu", addr="杭州市西湖区").validate() == []

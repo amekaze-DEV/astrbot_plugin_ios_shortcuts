@@ -87,18 +87,24 @@ def _build_baidu(
     keyword = name or addr
     mode = intent.mode or "car"
     # 坐标已由 _conv 换算为 BD-09 经纬度
-    if to is None:
-        return f"baidumap://map/place/search?query={_q(keyword)}&src={SOURCE_APP}"
     if intent.type == "route":
-        dest = (
-            f"name:{name}|latlng:{to[0]},{to[1]}" if name else f"latlng:{to[0]},{to[1]}"
-        )
+        if to is not None:
+            dest = (
+                f"name:{name}|latlng:{to[0]},{to[1]}"
+                if name
+                else f"latlng:{to[0]},{to[1]}"
+            )
+        else:
+            # 无终点坐标（如 AI 兜底仅提取到名称/地址）：按名称做路线规划
+            dest = f"name:{keyword}"
         origin = f"latlng:{frm[0]},{frm[1]}" if frm is not None else "我的位置"
         return (
             f"baidumap://map/direction?origin={_q(origin)}"
             f"&destination={_q(dest)}&mode={_BAIDU_MODE.get(mode, 'driving')}"
             f"&coord_type=bd09ll&src={SOURCE_APP}"
         )
+    if to is None:
+        return f"baidumap://map/place/search?query={_q(keyword)}&src={SOURCE_APP}"
     if intent.type == "nav":
         # 百度 iOS 官方指南按出行方式拆分导航入口：驾车 navi / 步行 walknavi / 骑行 ridenavi
         if mode == "walk":
@@ -139,19 +145,20 @@ def _build_qqmap(
     addr = intent.addr or ""
     keyword = name or addr
     mode = intent.mode or "car"
-    if to is None:
-        return f"qqmap://map/search?keyword={_q(keyword)}&referer={SOURCE_APP}"
     if intent.type in ("route", "nav"):
         parts = [f"qqmap://map/routeplan?type={_QQ_TYPE.get(mode, 'drive')}"]
         if frm is not None:
             # 起点坐标缺省时腾讯地图以“我的位置”为起点
             parts.append("from=")
             parts.append(f"fromcoord={frm[0]},{frm[1]}")
-        if name:
-            parts.append(f"to={_q(name)}")
-        parts.append(f"tocoord={to[0]},{to[1]}")
+        if keyword:
+            parts.append(f"to={_q(keyword)}")
+        if to is not None:
+            parts.append(f"tocoord={to[0]},{to[1]}")
         parts.append(f"referer={SOURCE_APP}")
         return "&".join(parts)
+    if to is None:
+        return f"qqmap://map/search?keyword={_q(keyword)}&referer={SOURCE_APP}"
     return (
         f"qqmap://map/marker?marker=coord:{to[0]},{to[1]};title:{_q(name)};addr:{_q(addr)}"
         f"&referer={SOURCE_APP}"

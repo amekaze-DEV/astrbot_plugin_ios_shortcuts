@@ -35,7 +35,9 @@ from .core.intent import APP_LABELS, MODE_LABELS, TYPE_LABELS
 from .core.redact import mask_email, redact_text
 from .rules import ShortLinkResolver, build_default_registry
 from .services import (
+    AI_RULE_NAME,
     AgentMailAuthError,
+    AiLocationParser,
     Binder,
     BindError,
     CircuitBreaker,
@@ -116,6 +118,8 @@ class IosShortcutsPlugin(Star):
         self.channels: dict = {}
         self.delivery: DeliveryService | None = None
         self.dispatcher: Dispatcher | None = None
+        # AI 兜底解析器：调用 AstrBot 当前对话模型解析非受支持来源的分享/地址
+        self.ai_parser = AiLocationParser(self._llm_complete)
         self.wizard = SetupWizard(self)
         self._alerts: list[tuple[float, str]] = []
         # 最近一次管理员会话的 unified_msg_origin（用于熔断告警主动通知管理员）
@@ -123,6 +127,44 @@ class IosShortcutsPlugin(Star):
         self._initialized = False
 
     # ---------- 初始化辅助 ----------
+    async def _llm_complete(
+        self, system_prompt: str, user_prompt: str, umo: str | None = None
+    ) -> str:
+        """调用 AstrBot 当前对话模型（LLM Provider）生成文本（AI 兜底解析用）。
+
+        不记录提示词/模型输出内容，避免泄露用户分享文本。
+        """
+        context = getattr(self, "context", None)
+        getter_async = getattr(context, "get_using_provider_async", None)
+        getter_sync = getattr(context, "get_using_provider", None)
+        provider = None
+        if callable(getter_async):
+            try:
+                provider = await (getter_async(umo) if umo else getter_async())
+            except TypeError:
+                # 兼容仅接受关键字或旧签名的 context 实现
+                provider = await getter_async()
+        elif callable(getter_sync):
+            provider = getter_sync(umo) if umo else getter_sync()
+        if provider is None:
+            raise RuntimeError("未配置可用的对话模型（LLM Provider）")
+        resp = await provider.text_chat(prompt=user_prompt, system_prompt=system_prompt)
+        text = getattr(resp, "completion_text", None)
+        if text is None and isinstance(resp, str):
+            text = resp
+        return str(text or "")
+
+    @staticmethod
+    def _unified_origin(event: AstrMessageEvent) -> str | None:
+        """提取事件会话来源 umo（用于模型会话隔离与告警推送）。"""
+        try:
+            umo = event.unified_msg_origin
+            if callable(umo):
+                umo = umo()
+            return str(umo) if umo else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def _log_issues(self) -> None:
         for issue in self.issues:
             if issue.level == "error":
@@ -303,6 +345,7 @@ class IosShortcutsPlugin(Star):
             self.delivery,
             self.cfg,
             logger=self._log,
+            ai_parser=self.ai_parser,
         )
 
     # ---------- 身份与权限 ----------
@@ -322,14 +365,9 @@ class IosShortcutsPlugin(Star):
 
     def _remember_admin_session(self, event: AstrMessageEvent) -> None:
         """记录管理员最近一次交互会话，供熔断告警主动推送。"""
-        try:
-            umo = event.unified_msg_origin
-            if callable(umo):
-                umo = umo()
-            if umo:
-                self._last_admin_umo = str(umo)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        umo = self._unified_origin(event)
+        if umo:
+            self._last_admin_umo = umo
 
     def _is_admin(self, event: AstrMessageEvent) -> bool:
         is_admin = False
@@ -436,7 +474,9 @@ class IosShortcutsPlugin(Star):
             )
             return
         intent, rule_name = None, None
-        intent, error, rule_name = await self.dispatcher.parse_text(body)
+        intent, error, rule_name = await self.dispatcher.parse_text(
+            body, umo=self._unified_origin(event)
+        )
         if intent is None:
             yield event.plain_result(
                 f"❌ 未匹配或解析失败：{redact_text(error or '未找到对应的地图分享规则')}"
@@ -451,7 +491,9 @@ class IosShortcutsPlugin(Star):
         primary_app = contract.resolve_primary_app(intent)
         lines = ["【解析结果】（仅预览，未发送）"]
         if rule_name:
-            lines.append(f"命中规则：{rule_name}")
+            lines.append(
+                f"命中规则：{'AI 兜底' if rule_name == AI_RULE_NAME else rule_name}"
+            )
         lines.append(
             f"类型：{intent.type}（{TYPE_LABELS.get(intent.type, intent.type)}）"
         )
@@ -784,7 +826,10 @@ class IosShortcutsPlugin(Star):
                 event.stop_event()
                 return
 
-        if not self.registry.candidates(text):
+        has_rules = bool(self.registry.candidates(text))
+        nav = getattr(self.dispatcher, "navigation", None)
+        # 受支持地图分享走规则；其它来源需像分享/地址且启用 AI 兜底才进入处理
+        if not has_rules and (nav is None or not nav.ai_eligible(text)):
             return
         if self.dispatcher is None or self.disabled:
             yield event.plain_result(
@@ -804,6 +849,7 @@ class IosShortcutsPlugin(Star):
                 is_private=is_private,
                 mentioned=mentioned,
                 is_admin=self._is_admin(event),
+                umo=self._unified_origin(event),
             )
         except Exception as exc:  # noqa: BLE001 - 监听器不得抛出导致事件管道异常
             self._log.error("处理消息异常：%s", redact_text(str(exc))[:200])
