@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -109,6 +110,8 @@ class IosShortcutsPlugin(Star):
         self.dispatcher: Dispatcher | None = None
         self.wizard = SetupWizard(self)
         self._alerts: list[tuple[float, str]] = []
+        # 最近一次管理员会话的 unified_msg_origin（用于熔断告警主动通知管理员）
+        self._last_admin_umo: str | None = None
         self._initialized = False
 
     # ---------- 初始化辅助 ----------
@@ -153,11 +156,23 @@ class IosShortcutsPlugin(Star):
             self._log.warning("停用规则加载失败：%s", redact_text(str(exc)))
 
     async def _alert_admin(self, text: str) -> None:
-        """熔断告警：记录日志并保存最近告警，供 /sc doctor 展示。"""
+        """熔断告警：记录日志、保存最近告警（/sc doctor 展示），并尝试主动通知最近交互过的管理员会话。"""
         safe = redact_text(text)
         self._log.error("管理员告警：%s", safe)
         self._alerts.append((time.time(), safe))
         self._alerts = self._alerts[-10:]
+        if not self._last_admin_umo:
+            return
+        try:
+            from astrbot.api.event import MessageChain
+
+            send = getattr(self.context, "send_message", None)
+            if callable(send):
+                res = send(self._last_admin_umo, MessageChain().message(safe))
+                if asyncio.iscoroutine(res):
+                    await res
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning("告警通知管理员会话失败：%s", redact_text(str(exc))[:120])
 
     # ---------- 生命周期 ----------
     async def initialize(self) -> None:
@@ -269,19 +284,34 @@ class IosShortcutsPlugin(Star):
             pass
         return f"{platform}:{sender}"
 
-    def _is_admin(self, event: AstrMessageEvent) -> bool:
+    def _remember_admin_session(self, event: AstrMessageEvent) -> None:
+        """记录管理员最近一次交互会话，供熔断告警主动推送。"""
         try:
-            if event.is_admin():
-                return True
+            umo = event.unified_msg_origin
+            if callable(umo):
+                umo = umo()
+            if umo:
+                self._last_admin_umo = str(umo)
         except Exception:  # noqa: BLE001, S110
             pass
-        admin_ids = [str(x) for x in self.cfg.get_list("security.admin_ids", [])]
-        if not admin_ids:
-            return False
+
+    def _is_admin(self, event: AstrMessageEvent) -> bool:
+        is_admin = False
         try:
-            return str(event.get_sender_id() or "") in admin_ids
-        except Exception:  # noqa: BLE001
-            return False
+            if event.is_admin():
+                is_admin = True
+        except Exception:  # noqa: BLE001, S110
+            pass
+        if not is_admin:
+            admin_ids = [str(x) for x in self.cfg.get_list("security.admin_ids", [])]
+            if admin_ids:
+                try:
+                    is_admin = str(event.get_sender_id() or "") in admin_ids
+                except Exception:  # noqa: BLE001
+                    is_admin = False
+        if is_admin:
+            self._remember_admin_session(event)
+        return is_admin
 
     async def _user_shortcut_name(self, identity: str) -> str:
         binding = await self.binder.get_binding(identity)
@@ -463,9 +493,9 @@ class IosShortcutsPlugin(Star):
     @sc.command("doctor")
     async def sc_doctor(self, event: AstrMessageEvent):
         """自检：配置、通道连通性、捷径名、规则与绑定情况"""
-        report = await build_doctor_report(self)
+        report = await build_doctor_report(self, self._identity(event))
         if self._alerts:
-            report += "\n8) 最近告警：\n" + "\n".join(
+            report += "\n9) 最近告警：\n" + "\n".join(
                 f"   - {time.strftime('%m-%d %H:%M:%S', time.localtime(ts))} {msg}"
                 for ts, msg in self._alerts[-3:]
             )

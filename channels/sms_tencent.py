@@ -11,8 +11,10 @@ from .base import (
     SendResult,
     classify_exception,
     classify_message,
+    dig_config,
     elapsed_ms,
     lazy_import,
+    register_channel,
 )
 from .sms_common import SmsChannelBase
 
@@ -134,3 +136,12 @@ class SmsTencentChannel(SmsChannelBase):
         return SendResult(
             ok=True, provider_msg_id=msg_id or None, latency_ms=elapsed_ms(start)
         )
+
+
+@register_channel("sms", "tencent")
+def _build_sms_tencent(config, *, timeout: float = 12.0):
+    return SmsTencentChannel(
+        dig_config(config, "channels", "sms_tencent", default={}) or {},
+        dig_config(config, "channels", "sms_common", default={}) or {},
+        timeout=timeout,
+    )

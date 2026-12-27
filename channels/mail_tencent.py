@@ -12,8 +12,10 @@ from .base import (
     Message,
     SendResult,
     classify_exception,
+    dig_config,
     elapsed_ms,
     lazy_import,
+    register_channel,
 )
 
 
@@ -131,3 +133,11 @@ class MailTencentChannel(Channel):
 
     def describe(self) -> str:
         return "tencent_ses(template)"
+
+
+@register_channel("email", "tencent")
+def _build_mail_tencent(config, *, timeout: float = 12.0):
+    return MailTencentChannel(
+        dig_config(config, "channels", "mail_tencent", default={}) or {},
+        timeout=timeout,
+    )

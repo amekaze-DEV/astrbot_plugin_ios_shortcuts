@@ -8,6 +8,7 @@ import json
 import re
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -253,3 +254,44 @@ def elapsed_ms(start: float) -> int:
 
 def dumps_json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+# ---------- 通道构造器注册表（P6：新增通道只需继承 Channel 并登记构造器） ----------
+
+ChannelBuilder = Callable[..., Channel]
+_CHANNEL_BUILDERS: dict[tuple[str, str], ChannelBuilder] = {}
+
+
+def dig_config(data: Any, *keys: str, default: Any = None) -> Any:
+    """从嵌套配置（dict / AstrBotConfig）按路径安全取值。"""
+    cur = data
+    for key in keys:
+        if cur is None:
+            return default
+        try:
+            if isinstance(cur, Mapping):
+                cur = cur.get(key)
+            else:
+                cur = getattr(cur, key, None)
+        except Exception:  # noqa: BLE001
+            return default
+    return default if cur is None else cur
+
+
+def register_channel(kind: str, provider: str):
+    """装饰器：登记某 kind 下 provider 的通道构造器。
+
+    构造器签名约定：``factory(config, *, timeout: float) -> Channel | None``
+    （返回 None 表示当前配置未启用该通道，例如 Bark key 为空）。
+    """
+
+    def decorator(builder: ChannelBuilder) -> ChannelBuilder:
+        _CHANNEL_BUILDERS[(kind.lower(), provider.lower())] = builder
+        return builder
+
+    return decorator
+
+
+def registered_channels() -> dict[tuple[str, str], ChannelBuilder]:
+    """返回已登记的 (kind, provider) → 构造器 映射。"""
+    return dict(_CHANNEL_BUILDERS)

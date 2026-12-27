@@ -15,7 +15,7 @@ def _fmt_ts(ts: float | None) -> str:
         return "—"
 
 
-async def build_doctor_report(plugin) -> str:
+async def build_doctor_report(plugin, identity: str | None = None) -> str:
     lines: list[str] = ["【/sc doctor 自检报告】"]
 
     # 1) 配置校验
@@ -94,8 +94,27 @@ async def build_doctor_report(plugin) -> str:
         + (
             "未启用（默认主通道为邮件；三家短信模板均不允许模板变量包含链接）"
             if sms_provider == "none"
-            else f"{sms_provider}（仅发送固定模板+短变量，变量含链接会被拦截并提示改用邮件）"
+            else f"{sms_provider}（仅发送固定模板+短变量；该模板不允许链接，建议改用邮件通道；变量含链接会被拦截并给出提示）"
         )
     )
-    lines.append(f"7) 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+
+    # 7) 当前用户绑定状态（脱敏）
+    binding_line = "7) 绑定状态："
+    if identity:
+        try:
+            binding = await plugin.binder.get_binding(identity)
+        except Exception as exc:  # noqa: BLE001
+            binding = None
+            binding_line += f"读取失败（{exc}）"
+        else:
+            if binding is None:
+                binding_line += "未绑定（发送 /sc bind 你的邮箱 进行绑定）"
+            else:
+                binding_line += binding.masked_summary()
+                if not binding.is_bound:
+                    binding_line += "（尚无已验证的收件地址）"
+    else:
+        binding_line += "（未提供用户标识）"
+    lines.append(binding_line)
+    lines.append(f"8) 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
     return "\n".join(lines)

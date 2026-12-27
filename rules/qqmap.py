@@ -22,7 +22,7 @@ from .base import (
 )
 
 QQ_SHORT_HOSTS = ("mmapgwh.map.qq.com",)
-QQ_DIRECT_HOSTS = ("apis.map.qq.com", "map.qq.com")
+QQ_DIRECT_HOSTS = ("apis.map.qq.com", "map.qq.com", "mapapi.qq.com")
 QQ_KEYWORDS = ("腾讯地图", "腾讯", "qqmap")
 
 _PAIR_RE = re.compile(r"(-?\d{1,3}\.\d{1,})\s*,\s*(-?\d{1,3}\.\d{1,})")
@@ -147,6 +147,21 @@ def parse_qq_url(url: str, raw: str) -> Intent | None:
                 return Intent(type="loc", app="qqmap", name=kw.strip(), raw=raw)
         return None
 
+    if host_in(url, ("map.qq.com", "mapapi.qq.com")):
+        # 腾讯短链最终落地页 mapapi.qq.com/.../index.html?marker=coord:lat,lng;uid:
+        marker = q1(query, "marker")
+        if marker:
+            attrs = _parse_marker_attrs(marker)
+            pair = _split_pair(attrs.get("coord", ""))
+            if pair:
+                return Intent(
+                    type="loc",
+                    app="qqmap",
+                    name=attrs.get("title") or None,
+                    addr=attrs.get("addr") or None,
+                    to=Coord(pair[0], pair[1], _coord_sys(q1(query, "coord_type"))),
+                    raw=raw,
+                )
     if host_in(url, ("map.qq.com",)):
         # 分享页/短链之外的可能形式：query 中直接带坐标或 marker
         marker = q1(query, "marker")
@@ -214,9 +229,12 @@ class QqmapRule(Rule):
         for url in extract_urls(body):
             if _is_short_link(url):
                 resolved = await ctx.resolve(url)
-                intent = parse_qq_url(resolved.url, body)
-                if intent is not None:
-                    return intent
+                # 优先解析中间跳转链接（如 apis.map.qq.com/uri/v1/marker?... 含 title/addr），
+                # 再解析最终落地页（mapapi.qq.com 可能丢失 title/addr）
+                for candidate in (*resolved.hops, resolved.url):
+                    intent = parse_qq_url(candidate, body)
+                    if intent is not None:
+                        return intent
                 continue
             if host_in(url, self.direct_hosts):
                 intent = parse_qq_url(url, body)

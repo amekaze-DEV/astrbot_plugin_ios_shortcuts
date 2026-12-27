@@ -221,6 +221,38 @@ async def test_trace_logs_and_no_secret_leak(make_plugin, caplog):
 
 
 @pytest.mark.asyncio
+async def test_admin_alert_actively_notifies_last_admin_session(tmp_path, monkeypatch):
+    """P5：熔断等告警除写日志与 /sc doctor 外，主动推送到最近交互过的管理员会话。"""
+    sent: list[tuple[str, object]] = []
+
+    class FakeContext:
+        async def send_message(self, umo, chain):
+            sent.append((umo, chain))
+
+    monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / "data"))
+    p = IosShortcutsPlugin(FakeContext(), make_config())
+    await p.initialize()
+    try:
+        assert p._is_admin(ADMIN) is True
+        assert p._last_admin_umo == "testplat:private:admin-1"
+
+        await p._alert_admin("通道 email(aliyun) 连续失败已熔断，请检查凭证")
+        assert len(sent) == 1
+        umo, chain = sent[0]
+        assert umo == "testplat:private:admin-1"
+        texts = [getattr(c, "text", "") for c in getattr(chain, "chain", [])]
+        assert any("熔断" in t for t in texts)
+
+        # 告警文本同样经过脱敏
+        await p._alert_admin("发送给 me@example.com 失败")
+        texts2 = [getattr(c, "text", "") for c in getattr(sent[-1][1], "chain", [])]
+        assert any("m***@example.com" in t for t in texts2)
+        assert all("me@example.com" not in t for t in texts2)
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
 async def test_exception_from_channel_is_classified_not_crashing(make_plugin):
     p = make_plugin(make_config(advanced__retry_count=0))
     await p.initialize()

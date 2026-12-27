@@ -277,7 +277,13 @@ class BaiduRule(Rule):
         for url in extract_urls(body):
             if host_in(url, self.short_link_hosts):
                 resolved = await ctx.resolve(url)
-                return parse_baidu_resolved(resolved.url, resolved.html, body)
+                intent = parse_baidu_resolved(resolved.url, resolved.html, body)
+                if intent is None:
+                    for candidate in resolved.hops:
+                        intent = parse_baidu_url(candidate, body)
+                        if intent is not None:
+                            break
+                return intent
             if host_in(url, self.direct_hosts):
                 intent = parse_baidu_url(url, body)
                 if intent is not None:

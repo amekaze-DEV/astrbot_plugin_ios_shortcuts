@@ -132,12 +132,126 @@ def _parse_r_param(r: str, raw: str) -> Intent | None:
     )
 
 
+def _unquote_deep(value: str, times: int = 2) -> str:
+    """多次 URL 解码（高德 callAPP 参数存在二次/三次编码）。"""
+    s = value or ""
+    for _ in range(max(0, times)):
+        decoded = unquote(s)
+        if decoded == s:
+            break
+        s = decoded
+    return s
+
+
+def _parse_amap_callapp(query: dict, raw: str) -> Intent | None:
+    """解析高德短链最终落地页 m.amap.com/callAPP 的参数（2026 线上实测形态）。
+
+    - ios=multiPointShow?...&q=lat,lng,name,addr,poiid&title=名字 → loc
+    - ios=path?...&slat=&slon=&sname=&dlat=&dlon=&dname=&t= → route/nav
+    - ios=navi?...&poiname=&lat=&lon= → nav
+    - android=androidamap?action=shorturl&p=poiid,lat,lng,name,addr,zip → loc
+    - mo / wp = http://m.amap.com/?p=... 或 .../?r=... → loc / route
+    """
+    ios = q1(query, "ios")
+    if ios and "?" in ios:
+        action, inner_q = ios.split("?", 1)
+        # 某些版本 ios 值后面还拼了 &android=...，截断到 android 之前
+        inner_q = inner_q.split("&android=")[0]
+        iq = parse_qs(inner_q, keep_blank_values=True)
+        action = action.strip()
+
+        def g(key: str) -> str:
+            return _unquote_deep(q1(iq, key), 2).strip()
+
+        if action in ("multiPointShow", "marker", "viewMap", "route"):
+            parts = g("q").split(",")
+            if len(parts) >= 2:
+                lat, lng = to_float(parts[0]), to_float(parts[1])
+                if (
+                    lat is not None
+                    and lng is not None
+                    and -90 <= lat <= 90
+                    and -180 <= lng <= 180
+                ):
+                    name = g("title") or (
+                        parts[2] if len(parts) > 2 and parts[2] else None
+                    )
+                    addr = parts[3] if len(parts) > 3 and parts[3] else None
+                    return Intent(
+                        type="loc",
+                        app="amap",
+                        name=name or None,
+                        addr=addr or None,
+                        to=Coord(lat, lng, "gcj02"),
+                        raw=raw,
+                    )
+        elif action == "path":
+            slat, slon = to_float(g("slat")), to_float(g("slon"))
+            dlat, dlon = to_float(g("dlat")), to_float(g("dlon"))
+            if dlat is not None and dlon is not None:
+                from_ = (
+                    Coord(slat, slon, "gcj02")
+                    if slat is not None and slon is not None
+                    else None
+                )
+                mode = {"0": "car", "1": "bus", "2": "walk", "3": "ride"}.get(g("t"))
+                return Intent(
+                    type="route" if from_ is not None else "nav",
+                    app="amap",
+                    name=g("dname") or None,
+                    addr=g("daddr") or None,
+                    to=Coord(dlat, dlon, "gcj02"),
+                    from_=from_,
+                    mode=mode,
+                    raw=raw,
+                )
+        elif action == "navi":
+            lat, lng = to_float(g("lat")), to_float(g("lon"))
+            if lat is not None and lng is not None:
+                return Intent(
+                    type="nav",
+                    app="amap",
+                    name=g("poiname") or None,
+                    to=Coord(lat, lng, "gcj02"),
+                    raw=raw,
+                )
+
+    android = q1(query, "android")
+    if android and "p=" in android:
+        p_val = android.split("p=", 1)[1].split("&", 1)[0]
+        intent = _parse_p_param(_unquote_deep(p_val, 3), raw)
+        if intent:
+            return intent
+
+    for key in ("mo", "wp"):
+        inner = q1(query, key)
+        if not inner:
+            continue
+        inner = _unquote_deep(inner, 2)
+        iq = parse_qs(urlsplit(inner).query, keep_blank_values=True)
+        if q1(iq, "p"):
+            intent = _parse_p_param(_unquote_deep(q1(iq, "p"), 2), raw)
+            if intent:
+                return intent
+        if q1(iq, "r"):
+            intent = _parse_r_param(_unquote_deep(q1(iq, "r"), 1), raw)
+            if intent:
+                return intent
+    return None
+
+
 def parse_amap_url(url: str, raw: str) -> Intent | None:
     """解析高德非短链 URL。"""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     path = parts.path or ""
     query = parse_qs(parts.query, keep_blank_values=True)
+
+    # 短链最终落地页（m.amap.com/callAPP?...）或携带 ios/android/mo 参数的链接
+    if host == "m.amap.com" or q1(query, "ios") or q1(query, "android"):
+        intent = _parse_amap_callapp(query, raw)
+        if intent is not None:
+            return intent
 
     if host == "uri.amap.com":
         if path.startswith("/marker"):
@@ -232,6 +346,12 @@ class AmapRule(Rule):
             if host_in(url, self.short_link_hosts):
                 resolved = await ctx.resolve(url)
                 intent = parse_amap_url(resolved.url, body)
+                if intent is None:
+                    # 回退解析中间跳转链接（例如 wb.amap.com/?p=... 或 /?r=...）
+                    for candidate in resolved.hops:
+                        intent = parse_amap_url(candidate, body)
+                        if intent is not None:
+                            break
                 if intent is None and resolved.html:
                     # 少数短链落地页里带 meta refresh / 坐标文本，交给文本解析兜底
                     intent = parse_text_intent(

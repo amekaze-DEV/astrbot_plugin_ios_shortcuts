@@ -38,6 +38,8 @@ class ResolvedLink:
     url: str
     html: str | None = None
     status_code: int = 200
+    # 重定向过程中经过的 URL（按时间顺序，不含最终落地 URL）；用于从中间跳转链接提取更完整参数
+    hops: tuple[str, ...] = ()
 
 
 def extract_urls(text: str) -> list[str]:
@@ -201,7 +203,10 @@ class ShortLinkResolver:
             raise ShortLinkError(f"短链返回 HTTP {resp.status_code}")
         text = resp.text or ""
         html = text[: self._max_html_bytes] if text else None
-        resolved = ResolvedLink(url=final_url, html=html, status_code=resp.status_code)
+        hops = tuple(str(h.url) for h in resp.history)
+        resolved = ResolvedLink(
+            url=final_url, html=html, status_code=resp.status_code, hops=hops
+        )
         if self._cache_ttl > 0:
             if len(self._cache) >= self._max_cache_entries:
                 # 简单淘汰：清理过期项，仍满则丢弃最早插入的一个
@@ -555,7 +560,8 @@ def parse_text_intent(
         addr = m_addr.group(1).strip() or None
 
     if pairs:
-        if (is_route or is_nav) and len(pairs) >= 2:
+        # 文本中出现两个及以上坐标点：视为起终点路线（即使没有“路线/导航”关键词）
+        if len(pairs) >= 2:
             return Intent(
                 type="route",
                 app=app,

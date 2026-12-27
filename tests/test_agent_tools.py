@@ -182,6 +182,8 @@ async def test_rule_scaffold_tool(plugin):
         assert 'name = "my_map"' in scaffold
         assert "class MyMapRule" in scaffold
         assert "rules/my_map.py" in scaffold
+        # 模板包含对应测试模板（P6）
+        assert "TEST_TEMPLATE" in scaffold and "@pytest.mark.asyncio" in scaffold
     finally:
         await plugin.terminate()
 

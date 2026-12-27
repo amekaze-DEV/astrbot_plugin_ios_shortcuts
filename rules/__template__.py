@@ -93,3 +93,53 @@ def parse_template_url(url: str, raw: str) -> Intent | None:
         to=Coord(lat, lng, "gcj02"),
         raw=raw,
     )
+
+
+# ---------------- 对应测试模板（复制到 tests/test_rules.py 后按需修改） ----------------
+TEST_TEMPLATE = """
+import pytest
+from astrbot_plugin_ios_shortcuts.rules import ParseContext, ResolvedLink, ShortLinkError
+from astrbot_plugin_ios_shortcuts.rules.template_example import TemplateRule
+
+
+class FakeResolver:
+    def __init__(self, mapping=None):
+        self.mapping = mapping or {}
+        self.calls = []
+
+    async def resolve(self, url):
+        self.calls.append(url)
+        item = self.mapping.get(url)
+        if item is None:
+            raise ShortLinkError("未配置的测试短链")
+        return item if isinstance(item, ResolvedLink) else ResolvedLink(url=item)
+
+
+@pytest.mark.asyncio
+async def test_template_rule_positive_url():
+    rule = TemplateRule()
+    url = "https://share.example.com/poi?lat=30.247&lng=120.149&name=%E8%A5%BF%E6%B9%96"
+    assert rule.match(url)
+    intent = await rule.parse(url, ParseContext())
+    assert intent is not None and intent.type == "loc"
+    assert intent.to.lat == pytest.approx(30.247) and intent.to.lng == pytest.approx(120.149)
+    assert intent.to.sys == "gcj02" and intent.name == "西湖"
+
+
+@pytest.mark.asyncio
+async def test_template_rule_positive_short_link():
+    rule = TemplateRule()
+    final = "https://share.example.com/poi?lat=30.247&lng=120.149&name=test"
+    resolver = FakeResolver({"https://short.example.com/abc": final})
+    intent = await rule.parse("https://short.example.com/abc", ParseContext(resolver=resolver))
+    assert intent is not None and resolver.calls == ["https://short.example.com/abc"]
+
+
+@pytest.mark.asyncio
+async def test_template_rule_text_and_negative():
+    rule = TemplateRule()
+    loc = await rule.parse("示例地图 我在西湖", ParseContext())
+    assert loc is not None and loc.type == "loc" and loc.name == "西湖"
+    assert not rule.match("无关文本 https://other.example.com/x")
+    assert await rule.parse("无关文本", ParseContext()) is None
+"""

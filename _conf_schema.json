@@ -61,6 +61,13 @@
         "options": ["none", "aliyun", "tencent", "baidu"],
         "labels": ["不使用", "阿里云短信", "腾讯云短信", "百度智能云短信"]
       },
+      "push_provider": {
+        "type": "string",
+        "description": "push 类推送通道（点击通知直接打开 shortcuts:// 链接）",
+        "default": "bark",
+        "options": ["none", "bark"],
+        "labels": ["不使用", "Bark（需填写 Bark Key）"]
+      },
       "smtp": {
         "type": "object",
         "description": "通用 SMTP",

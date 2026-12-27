@@ -9,7 +9,15 @@ from urllib.parse import quote
 import httpx
 
 from ..core.redact import redact_text
-from .base import Channel, Message, SendResult, classify_exception, elapsed_ms
+from .base import (
+    Channel,
+    Message,
+    SendResult,
+    classify_exception,
+    dig_config,
+    elapsed_ms,
+    register_channel,
+)
 
 
 class BarkChannel(Channel):
@@ -117,3 +125,12 @@ class BarkChannel(Channel):
             else None,
             latency_ms=elapsed_ms(start),
         )
+
+
+@register_channel("push", "bark")
+def _build_bark(config, *, timeout: float = 12.0):
+    """Bark key 为空表示未启用 push 通道（返回 None 由 build_channels 跳过）。"""
+    cfg = dig_config(config, "channels", "bark", default={}) or {}
+    if not str(cfg.get("key") or "").strip():
+        return None
+    return BarkChannel(cfg, timeout=min(timeout, 8.0))

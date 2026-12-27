@@ -26,7 +26,7 @@ from astrbot_plugin_ios_shortcuts.channels import (
 )
 from astrbot_plugin_ios_shortcuts.channels.base import classify_exception
 
-from tests.conftest import sample_intent
+from tests.conftest import FakeChannel, make_config, sample_intent
 
 SHORTCUT_URL = "shortcuts://run-shortcut?name=%E5%9C%B0%E5%9B%BE%E7%9B%B4%E8%BE%BE&input=text&text=%7B%22v%22%3A1%7D"
 
@@ -648,3 +648,70 @@ async def test_bark_channel():
     ch3 = BarkChannel({"key": ""})
     res3 = await ch3.send("user-1", make_msg())
     assert res3.ok is False and res3.error_kind == "config"
+
+
+# ---------------- 通道构造器注册表（P6 扩展机制） ----------------
+
+
+def test_build_channels_from_registry_and_extension():
+    from astrbot_plugin_ios_shortcuts.channels import (
+        build_channels,
+        register_channel,
+        registered_channels,
+    )
+    from astrbot_plugin_ios_shortcuts.channels.base import _CHANNEL_BUILDERS, dig_config
+
+    # 内置通道全部通过 @register_channel 登记
+    registered = registered_channels()
+    for key in (
+        ("email", "smtp"),
+        ("email", "aliyun"),
+        ("email", "tencent"),
+        ("sms", "aliyun"),
+        ("sms", "tencent"),
+        ("sms", "baidu"),
+        ("push", "bark"),
+    ):
+        assert key in registered, f"未登记通道: {key}"
+
+    # 默认配置：邮件 aliyun；短信 none；Bark key 为空 → 不构建 push
+    default_channels = build_channels(make_config())
+    assert set(default_channels) == {"email"}
+    assert default_channels["email"].provider == "aliyun"
+
+    # 配置开启短信与 Bark 后自动构建
+    cfg2 = make_config(
+        channels__sms_provider="tencent",
+        channels__sms_common__sign_name="地图直达",
+        channels__sms_common__template_id="1110",
+        channels__sms_tencent__sdk_app_id="2400666",
+        channels__bark__key="DEVKEY",
+    )
+    built = build_channels(cfg2)
+    assert set(built) == {"email", "sms", "push"}
+    assert built["sms"].provider == "tencent"
+    assert built["push"].provider == "bark"
+
+    # 扩展：新增一个 push 通道，仅需继承 Channel + @register_channel，不改核心代码
+    @register_channel("push", "ntfy_test")
+    def _build_ntfy(config, *, timeout=12.0):
+        topic = str(dig_config(config, "channels", "ntfy_topic", default="") or "")
+        if not topic:
+            return None
+        return FakeChannel(name="ntfy", provider="ntfy_test", kind="push")
+
+    try:
+        cfg3 = make_config(
+            channels__push_provider="ntfy_test", channels__ntfy_topic="mytopic"
+        )
+        extended = build_channels(cfg3)
+        assert "push" in extended and extended["push"].provider == "ntfy_test"
+        assert ("push", "ntfy_test") in registered_channels()
+        # 未配置 topic → 构造器返回 None → 不构建
+        cfg4 = make_config(channels__push_provider="ntfy_test")
+        assert "push" not in build_channels(cfg4)
+        # push_provider=none 时即使有 bark key 也不构建
+        cfg5 = make_config(channels__push_provider="none", channels__bark__key="DEVKEY")
+        assert "push" not in build_channels(cfg5)
+    finally:
+        _CHANNEL_BUILDERS.pop(("push", "ntfy_test"), None)

@@ -441,8 +441,17 @@ class ConfigManager:
                 "channels.sms_provider",
                 "三家短信模板均不允许模板变量包含链接，短信通道仅发送“固定模板+短变量”的提醒；完整快捷指令 URL 由邮件通道发送",
             )
+        push_provider = str(
+            self.get("channels.push_provider", "bark") or "bark"
+        ).lower()
+        if push_provider not in ("none", "bark"):
+            err(
+                "channels.push_provider",
+                "可选值为 none/bark（扩展 push 通道需自行注册）",
+            )
         if (
             "push" in enabled
+            and push_provider == "bark"
             and not str(self.get("channels.bark.key", "") or "").strip()
         ):
             err("channels.bark.key", "启用了 push 通道但 Bark key 为空")

@@ -129,6 +129,113 @@ async def test_amap_wb_route_share_double_encoded_names():
 
 
 @pytest.mark.asyncio
+async def test_amap_callapp_landing_page_ios_poi_and_route():
+    """2026 线上实测：surl.amap.com 短链最终落地到 m.amap.com/callAPP（ios/android/mo 参数）。"""
+    from urllib.parse import quote
+
+    rule = AmapRule()
+
+    # 1) POI：ios=multiPointShow?q=lat,lng,name,addr,poiid&title=...
+    q_val = (
+        "35.245233,119.338003,日照天台山旅游区,日照市东港区下元一村南200米,B0FFJ69Z8P,"
+    )
+    ios_inner = (
+        "multiPointShow?sourceApplication=from_wb&dev=0&q="
+        + quote(q_val, safe="")
+        + "&title="
+        + quote("日照天台山旅游区", safe="")
+    )
+    callapp_poi = (
+        "https://m.amap.com/callAPP?ios="
+        + quote(ios_inner, safe="")
+        + "&src=pc_sms_poi"
+    )
+    intent = await rule.parse(callapp_poi, ctx_with())
+    assert intent is not None and intent.type == "loc" and intent.app == "amap"
+    assert intent.name == "日照天台山旅游区"
+    assert intent.addr == "日照市东港区下元一村南200米"
+    assert intent.to.lat == pytest.approx(35.245233)
+    assert intent.to.lng == pytest.approx(119.338003)
+    assert intent.to.sys == "gcj02"
+
+    # 2) 路线：ios=path?...&slat=&slon=&sname=&dlat=&dlon=&dname=&t=0
+    path_inner = (
+        "path?sourceApplication=from_wb&dev=0&slat=22.611853&slon=113.136303&sname="
+        + quote("广东江门", safe="")
+        + "&dlat=22.555312&dlon=114.159229&dname="
+        + quote("广东深圳", safe="")
+        + "&t=0"
+    )
+    callapp_route = "https://m.amap.com/callAPP?ios=" + quote(path_inner, safe="")
+    route = await rule.parse(callapp_route, ctx_with())
+    assert route is not None and route.type == "route" and route.mode == "car"
+    assert route.name == "广东深圳"
+    assert route.from_.lat == pytest.approx(
+        22.611853
+    ) and route.from_.lng == pytest.approx(113.136303)
+    assert route.to.lat == pytest.approx(22.555312) and route.to.lng == pytest.approx(
+        114.159229
+    )
+    assert route.from_.sys == "gcj02" and route.to.sys == "gcj02"
+
+    # 3) mo 参数携带 m.amap.com/?p=...
+    mo_inner = "http://m.amap.com/?p=B0FF,35.245,119.338,日照,日照市,371100&callapp=0"
+    callapp_mo = (
+        "https://m.amap.com/callAPP?mo=" + quote(mo_inner, safe="") + "&src=pc_sms_poi"
+    )
+    mo_intent = await rule.parse(callapp_mo, ctx_with())
+    assert mo_intent is not None and mo_intent.type == "loc"
+    assert mo_intent.name == "日照" and mo_intent.addr == "日照市"
+    assert mo_intent.to.lat == pytest.approx(
+        35.245
+    ) and mo_intent.to.lng == pytest.approx(119.338)
+
+    # 4) android 参数（action=shorturl&p=...）
+    android_inner = (
+        "androidamap?action=shorturl&p=B0FFJ69Z8P,35.245233,119.338003,"
+        + quote("日照天台山旅游区", safe="")
+        + ",日照市东港区,371100&sourceApplication=from_wb"
+    )
+    callapp_android = "https://m.amap.com/callAPP?android=" + quote(
+        android_inner, safe=""
+    )
+    android_intent = await rule.parse(callapp_android, ctx_with())
+    assert android_intent is not None and android_intent.type == "loc"
+    assert android_intent.name == "日照天台山旅游区"
+    assert android_intent.to.lat == pytest.approx(35.245233)
+
+
+@pytest.mark.asyncio
+async def test_amap_short_link_via_callapp_landing():
+    """短链解析跟随 302 到 m.amap.com/callAPP 后仍能还原 Intent。"""
+    from urllib.parse import quote
+
+    rule = AmapRule()
+    q_val = (
+        "35.245233,119.338003,日照天台山旅游区,日照市东港区下元一村南200米,B0FFJ69Z8P,"
+    )
+    ios_inner = (
+        "multiPointShow?sourceApplication=from_wb&dev=0&q="
+        + quote(q_val, safe="")
+        + "&title="
+        + quote("日照天台山旅游区", safe="")
+    )
+    final_url = (
+        "https://m.amap.com/callAPP?ios="
+        + quote(ios_inner, safe="")
+        + "&src=pc_sms_poi"
+    )
+    resolver = FakeResolver({"https://surl.amap.com/xZ2znKO3Wl": final_url})
+    intent = await rule.parse("https://surl.amap.com/xZ2znKO3Wl", ctx_with(resolver))
+    assert intent is not None and intent.type == "loc"
+    assert intent.name == "日照天台山旅游区"
+    assert intent.to.lat == pytest.approx(35.245233) and intent.to.lng == pytest.approx(
+        119.338003
+    )
+    assert resolver.calls == ["https://surl.amap.com/xZ2znKO3Wl"]
+
+
+@pytest.mark.asyncio
 async def test_amap_text_share_with_and_without_coords():
     rule = AmapRule()
     loc = await rule.parse("高德地图 我在西湖风景名胜区", ctx_with())
@@ -324,12 +431,49 @@ async def test_qqmap_short_link_and_geocoder():
 
 
 @pytest.mark.asyncio
+async def test_qqmap_short_link_via_hops_and_mapapi_landing():
+    """2026 线上实测：短链经 apis.map.qq.com/uri/v1/marker → tools/poimarker → mapapi.qq.com 落地页。"""
+    rule = QqmapRule()
+    landing = (
+        "https://mapapi.qq.com/web/mapComponents/locationMarker/v/index.html"
+        "?marker=coord%3A38.616013%2C108.836021%3Buid%3A&ADTAG=uri-api.pcmap"
+    )
+    uri_link = (
+        "https://apis.map.qq.com/uri/v1/marker?marker=coord:38.616013,108.836021;"
+        "title:%E4%B9%8C%E5%AE%A1%E6%97%97%E8%8B%8F%E9%87%8C%E6%A0%BC%E6%B0%94%E7%94%B0;addr:%E4%B9%8C%E5%AE%A1%E6%97%97;uid:&referer=pcmap"
+    )
+    short = "https://mmapgwh.map.qq.com/shortlink/short?l=abc&tempSource=pcMap"
+    resolver = FakeResolver(
+        {short: ResolvedLink(url=landing, html="<html></html>", hops=(short, uri_link))}
+    )
+    intent = await rule.parse(short, ctx_with(resolver))
+    assert intent is not None and intent.type == "loc" and intent.app == "qqmap"
+    assert intent.name == "乌审旗苏里格气田" and intent.addr == "乌审旗"
+    assert intent.to.lat == pytest.approx(38.616013)
+    assert intent.to.lng == pytest.approx(108.836021)
+    assert intent.to.sys == "gcj02"
+
+    # 即使只有最终 mapapi.qq.com 落地页（无 hops），也能从 marker 参数拿到坐标
+    only_landing = await rule.parse(landing, ctx_with())
+    assert only_landing is not None and only_landing.type == "loc"
+    assert only_landing.to.lat == pytest.approx(38.616013)
+    assert only_landing.to.lng == pytest.approx(108.836021)
+
+
+@pytest.mark.asyncio
 async def test_qqmap_text_and_negatives():
     rule = QqmapRule()
     loc = await rule.parse("腾讯地图 路线 从西湖到灵隐寺", ctx_with())
     assert loc.type == "loc" and loc.name == "灵隐寺"
     nav = await rule.parse("腾讯地图 导航 西湖 120.149,30.247", ctx_with())
     assert nav.type == "nav" and nav.to.lat == pytest.approx(30.247)
+    # 两个坐标点（即使没有“路线/导航”关键词）→ 路线
+    route = await rule.parse(
+        "腾讯地图 我要从西湖去灵隐寺 120.15,30.26 120.149,30.247", ctx_with()
+    )
+    assert route.type == "route" and route.name == "灵隐寺"
+    assert route.from_.lat == pytest.approx(30.26)
+    assert route.to.lat == pytest.approx(30.247)
     assert not rule.match("百度地图 导航 西湖")
     assert not rule.match("无关文字")
     assert await rule.parse("无关文字", ctx_with()) is None

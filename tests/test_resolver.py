@@ -51,6 +51,8 @@ async def test_resolve_follows_redirect_and_caches():
         assert isinstance(res, ResolvedLink)
         assert res.url.startswith("https://wb.amap.com/?p=B0")
         assert res.status_code == 200
+        # 记录重定向经过的 URL（供规则从中提取更完整参数）
+        assert res.hops == ("https://surl.amap.com/abc",)
         assert len(calls) == 2  # 302 + 落地页
 
         # 同一短链命中缓存，不再发请求

@@ -124,6 +124,14 @@ async def test_sc_contract_and_doctor(make_plugin):
         doctor = "\n".join(await collect(p.sc_doctor(FakeEvent(""))))
         assert "配置校验" in doctor and "通道状态" in doctor
         assert "捷径名称：地图直达" in doctor
+        assert "7) 绑定状态：" in doctor and "未绑定" in doctor
+
+        # 已绑定用户的自检报告显示脱敏后的绑定状态
+        await bind_email(p, identity="testplat:viewer", email="viewer@example.com")
+        doctor2 = "\n".join(
+            await collect(p.sc_doctor(FakeEvent("", sender_id="viewer")))
+        )
+        assert "v***@example.com" in doctor2 and "viewer@example.com" not in doctor2
     finally:
         await p.terminate()
 

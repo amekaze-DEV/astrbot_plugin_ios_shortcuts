@@ -11,8 +11,10 @@ from .base import (
     Message,
     SendResult,
     classify_exception,
+    dig_config,
     elapsed_ms,
     lazy_import,
+    register_channel,
     render_email_body,
     render_email_html,
 )
@@ -116,3 +118,11 @@ class MailAliyunChannel(Channel):
 
     def describe(self) -> str:
         return "aliyun_dm(smtp/api)"
+
+
+@register_channel("email", "aliyun")
+def _build_mail_aliyun(config, *, timeout: float = 12.0):
+    return MailAliyunChannel(
+        dig_config(config, "channels", "mail_aliyun", default={}) or {},
+        timeout=timeout,
+    )

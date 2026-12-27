@@ -11,8 +11,10 @@ from .base import (
     SendResult,
     classify_exception,
     classify_message,
+    dig_config,
     elapsed_ms,
     lazy_import,
+    register_channel,
 )
 from .sms_common import SmsChannelBase
 
@@ -116,3 +118,12 @@ class SmsBaiduChannel(SmsChannelBase):
         return SendResult(
             ok=True, provider_msg_id=msg_id or None, latency_ms=elapsed_ms(start)
         )
+
+
+@register_channel("sms", "baidu")
+def _build_sms_baidu(config, *, timeout: float = 12.0):
+    return SmsBaiduChannel(
+        dig_config(config, "channels", "sms_baidu", default={}) or {},
+        dig_config(config, "channels", "sms_common", default={}) or {},
+        timeout=timeout,
+    )
