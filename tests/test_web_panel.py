@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
-from astrbot_plugin_ios_shortcuts.core.shortcut_url import parse_shortcut_url
 from astrbot_plugin_ios_shortcuts.main import IosShortcutsPlugin
 from astrbot_plugin_ios_shortcuts.services.web_panel import (
     ROUTE_PREFIX,
@@ -303,12 +303,15 @@ async def test_preview_parse(monkeypatch, tmp_path):
         assert data["rule"] == "amap"
         assert data["intent"]["type"] == "nav" and data["intent"]["name"] == "灵隐寺"
         assert data["intent"]["to"]["sys"] == "gcj02"
-        assert data["url"].startswith("shortcuts://run-shortcut?name=")
-        parsed = parse_shortcut_url(data["url"])
-        assert parsed["intent"].name == "灵隐寺"
-        assert "amap" in data["deep_links"] and data["deep_links"]["amap"].startswith(
-            "iosamap://navi"
-        )
+        # 主链接为高德 iOS 功能 URL，deep_links 同时给出三家链接
+        assert data["url"].startswith("iosamap://navi?")
+        q = parse_qs(urlsplit(data["url"]).query)
+        assert q["poiname"] == ["灵隐寺"]
+        assert data["primary_app"] == "amap"
+        assert set(data["deep_links"]) == {"amap", "baidu", "qqmap"}
+        assert data["deep_links"]["amap"] == data["url"]
+        assert data["deep_links"]["baidu"].startswith("baidumap://map/navi?")
+        assert data["deep_links"]["qqmap"].startswith("qqmap://map/routeplan?")
 
         assert (await preview_parse(plugin, {"text": "无关内容"}))[0] is False
         assert (await preview_parse(plugin, {"text": ""}))[0] is False

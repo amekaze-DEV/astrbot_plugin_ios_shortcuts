@@ -18,19 +18,20 @@ from astrbot_plugin_ios_shortcuts.channels import (
     SmtpChannel,
     classify_message,
     lazy_import,
+    render_email_body,
     render_email_html,
 )
 from astrbot_plugin_ios_shortcuts.channels.base import classify_exception
 
 from tests.conftest import FakeChannel, make_config, sample_intent
 
-SHORTCUT_URL = "shortcuts://run-shortcut?name=%E5%9C%B0%E5%9B%BE%E7%9B%B4%E8%BE%BE&input=text&text=%7B%22v%22%3A1%7D"
+SAMPLE_URL = "iosamap://navi?sourceApplication=astrbot&poiname=%E8%A5%BF%E6%B9%96&lat=30.247&lon=120.149&dev=0&style=2"
 
 
-def make_msg(url: str | None = SHORTCUT_URL) -> Message:
+def make_msg(url: str | None = SAMPLE_URL) -> Message:
     return Message(
         subject="[地图直达] 高德地图·导航 → 西湖风景名胜区",
-        text="目的地：西湖风景名胜区\n点击下方链接触发捷径。",
+        text="目的地：西湖风景名胜区\n点击下方链接，在 iPhone 上用高德地图打开。",
         url=url,
         intent=sample_intent(),
         dedup_key="dedup-key-001",
@@ -106,9 +107,23 @@ def test_lazy_import_missing_has_install_hint():
 
 def test_render_email_html_contains_button_and_plain_link():
     html = render_email_html(make_msg())
-    assert f'href="{SHORTCUT_URL.replace("&", "&amp;")}"' in html
-    assert "点击触发捷径" in html
-    assert "shortcuts://run-shortcut?name=" in html
+    assert f'href="{SAMPLE_URL.replace("&", "&amp;")}"' in html
+    assert "点击打开地图" in html
+    assert SAMPLE_URL.replace("&", "&amp;") in html
+
+    # 自定义按钮文案 + 其他地图 App 备选链接（HTML 与纯文本都展示原始 URL，便于复制）
+    alt_url = (
+        "baidumap://map/navi?location=30.247,120.149&coord_type=bd09ll&src=astrbot"
+    )
+    msg = make_msg()
+    msg.url_label = "在高德地图中打开"
+    msg.alt_links = [("百度地图", alt_url)]
+    html2 = render_email_html(msg)
+    assert "在高德地图中打开" in html2 and "其他地图 App：" in html2
+    assert "百度地图：" in html2 and alt_url.replace("&", "&amp;") in html2
+    plain = render_email_body(msg)
+    assert "在高德地图中打开" in plain
+    assert f"百度地图：{alt_url}" in plain
 
 
 @pytest.mark.asyncio
@@ -132,8 +147,8 @@ async def test_smtp_build_and_send(monkeypatch):
     assert "me@example.com" not in (msg["Subject"] or "")
     plain = msg.get_body(preferencelist=("plain",)).get_content()
     html = msg.get_body(preferencelist=("html",)).get_content()
-    assert SHORTCUT_URL in plain
-    assert SHORTCUT_URL.replace("&", "&amp;") in html
+    assert SAMPLE_URL in plain
+    assert SAMPLE_URL.replace("&", "&amp;") in html
 
     captured = {}
 
@@ -220,8 +235,8 @@ async def test_mail_aliyun_success_and_missing_sdk(monkeypatch):
     req = calls[0]
     assert req.to_address == "me@example.com"
     assert req.account_name == "noreply@example.com"
-    assert SHORTCUT_URL in req.text_body
-    assert "shortcuts://" in req.html_body
+    assert SAMPLE_URL in req.text_body
+    assert SAMPLE_URL.replace("&", "&amp;") in req.html_body
 
     for name in (
         "alibabacloud_dm20151123.client",
@@ -295,7 +310,7 @@ async def test_mail_tencent_requires_template_and_sends_template_data(monkeypatc
     assert req.TriggerType == 1
     assert req.Template.template_id == "12345"
     data = json.loads(req.Template.template_data)
-    assert data["url"] == SHORTCUT_URL
+    assert data["url"] == SAMPLE_URL
     assert data["name"] == "西湖风景名胜区"
     assert "高德地图" in data["subject"]
 
@@ -344,9 +359,9 @@ async def test_mail_agently_send_builds_html_and_parses_success(monkeypatch, tmp
     assert args[args.index("--body-format") + 1] == "html"
     assert "--confirmed" in args
     assert "高德地图" in args[args.index("--subject") + 1]
-    # 写入 body.html 的 HTML 含快捷指令按钮与纯文本备选链接
-    assert "shortcuts://run-shortcut" in call["body"]
-    assert "点击触发捷径" in call["body"]
+    # 写入 body.html 的 HTML 含主按钮与纯文本备选链接
+    assert SAMPLE_URL.replace("&", "&amp;") in call["body"]
+    assert "点击打开地图" in call["body"]
 
 
 @pytest.mark.asyncio

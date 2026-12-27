@@ -38,6 +38,10 @@ class Message:
     # 幂等键：同时用作厂商侧 OutId/SessionContext，重试时保持不变
     dedup_key: str | None = None
     labels: dict[str, Any] = field(default_factory=dict)
+    # 主链接按钮文案（如「在高德地图中打开」）；为空时使用默认文案
+    url_label: str | None = None
+    # 备选链接 [(名称, url)]，例如其他两家地图 App 的 iOS Deep Link
+    alt_links: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -103,7 +107,7 @@ def lazy_import(module_name: str, pip_name: str | None = None) -> Any:
 
 
 def render_email_html(content: Message) -> str:
-    """邮件 HTML 正文：可点击按钮 + 纯文本备选链接。"""
+    """邮件 HTML 正文：主 Deep Link 按钮 + 纯文本备选链接 + 其他地图 App 备选。"""
     subject = html_lib.escape(content.subject or "")
     body = html_lib.escape(content.text or "").replace("\n", "<br>")
     parts = [
@@ -113,14 +117,25 @@ def render_email_html(content: Message) -> str:
     ]
     if content.url:
         href = html_lib.escape(content.url, quote=True)
+        label = html_lib.escape(content.url_label or "点击打开地图")
         parts.append(
             f'<p style="margin:0 0 12px"><a href="{href}" '
             'style="display:inline-block;padding:10px 18px;background:#0a84ff;color:#fff;'
-            'border-radius:8px;text-decoration:none;font-weight:600">点击触发捷径</a></p>'
+            f'border-radius:8px;text-decoration:none;font-weight:600">{label}</a></p>'
         )
         parts.append(
             f'<p style="margin:0;color:#888;font-size:12px;word-break:break-all">若按钮无法点击，请复制下方链接到 Safari 打开：<br>{html_lib.escape(content.url)}</p>'
         )
+    if content.alt_links:
+        parts.append(
+            '<p style="margin:16px 0 4px;color:#555;font-size:13px">其他地图 App：</p>'
+        )
+        for name, url in content.alt_links:
+            href = html_lib.escape(url, quote=True)
+            parts.append(
+                f'<p style="margin:4px 0;font-size:13px;word-break:break-all">{html_lib.escape(name)}：'
+                f'<a href="{href}" style="color:#0a84ff">{html_lib.escape(url)}</a></p>'
+            )
     parts.append("</div>")
     return "".join(parts)
 
@@ -132,10 +147,14 @@ def render_email_body(content: Message) -> str:
         lines.extend(
             [
                 "",
-                "快捷指令链接（在 iPhone 邮件中点击，或复制到 Safari 打开）：",
+                f"{content.url_label or '点击打开地图'}（在 iPhone 上点击，或复制到 Safari 打开）：",
                 content.url,
             ]
         )
+    if content.alt_links:
+        lines.extend(["", "其他地图 App："])
+        for name, url in content.alt_links:
+            lines.append(f"{name}：{url}")
     return "\n".join(lines).strip() + "\n"
 
 

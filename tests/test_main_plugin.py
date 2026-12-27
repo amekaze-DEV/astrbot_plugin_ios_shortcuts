@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 import sys
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from astrbot_plugin_ios_shortcuts.core.shortcut_url import parse_shortcut_url
 from astrbot_plugin_ios_shortcuts.main import IosShortcutsPlugin
 
 from tests.conftest import FakeChannel, FakeEvent, collect, make_config
@@ -95,7 +95,9 @@ async def test_sc_parse_command_preview(make_plugin):
         )
         text = "\n".join(out)
         assert "【解析结果】" in text
-        assert "shortcuts://run-shortcut?name=" in text
+        assert "iOS 功能 URL（高德地图" in text
+        assert "iosamap://viewMap?" in text and "lat=30.247" in text
+        assert "其他地图 App：" in text and "baidumap://map/marker?" in text
         assert "30.247000,120.149000 [gcj02]" in text
         # 只预览不发送
         assert p.channels["email"].__class__.__name__ != "FakeChannel"
@@ -115,15 +117,16 @@ async def test_sc_contract_and_doctor(make_plugin):
     await p.initialize()
     try:
         contract_text = "\n".join(await collect(p.sc_contract(FakeEvent(""))))
-        assert "shortcuts://run-shortcut" in contract_text
+        assert "shortcuts://" not in contract_text
         assert (
             "iosamap://navi" in contract_text
             and "baidumap://map/marker" in contract_text
+            and "qqmap://map/routeplan" in contract_text
         )
 
         doctor = "\n".join(await collect(p.sc_doctor(FakeEvent(""))))
         assert "配置校验" in doctor and "通道状态" in doctor
-        assert "捷径名称：地图直达" in doctor
+        assert "标签名：地图直达" in doctor
         assert "6) 绑定状态：" in doctor and "未绑定" in doctor
 
         # 已绑定用户的自检报告显示脱敏后的绑定状态
@@ -296,16 +299,15 @@ async def test_e2e_amap_nav_message_to_email(make_plugin):
         assert ev.stopped is True
         to, msg = fake.calls[0]
         assert to == "me@example.com"
-        parsed = parse_shortcut_url(msg.url)
-        assert parsed["name"] == "地图直达"
-        assert parsed["intent"].type == "nav"
-        assert parsed["intent"].app == "amap"
-        assert parsed["intent"].name == "灵隐寺"
-        assert parsed["intent"].to.lat == pytest.approx(30.247) and parsed[
-            "intent"
-        ].to.lng == pytest.approx(120.149)
-        assert parsed["intent"].to.sys == "gcj02"
-        assert parsed["intent"].mode == "car"
+        # 邮件里的主链接直接是高德 iOS 功能 URL（iosamap://navi…），不再是 shortcuts://
+        assert msg.url.startswith("iosamap://navi?")
+        q = parse_qs(urlsplit(msg.url).query, keep_blank_values=True)
+        assert q["poiname"] == ["灵隐寺"]
+        assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
+        assert q["dev"] == ["0"]
+        assert "灵隐寺" in msg.subject and "高德地图" in msg.subject
+        assert msg.url_label == "在高德地图中打开"
+        assert [name for name, _ in msg.alt_links] == ["百度地图", "腾讯地图"]
     finally:
         await p.terminate()
 
@@ -374,7 +376,7 @@ async def test_disabled_state_on_bad_config_still_loads_and_parses(make_plugin):
                 p.sc_parse(FakeEvent(""), "高德地图 导航到灵隐寺 120.149,30.247")
             )
         )
-        assert "shortcuts://run-shortcut" in preview
+        assert "iosamap://navi?" in preview
     finally:
         await p.terminate()
 

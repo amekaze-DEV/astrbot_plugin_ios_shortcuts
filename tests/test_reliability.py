@@ -181,7 +181,7 @@ async def test_no_channel_parse_still_works_and_send_reports_clearly(make_plugin
                 p.sc_parse(FakeEvent(""), "高德地图 导航到灵隐寺 120.149,30.247")
             )
         )
-        assert "shortcuts://run-shortcut?name=" in preview
+        assert "iosamap://navi?" in preview
 
         out = "\n".join(
             await collect(

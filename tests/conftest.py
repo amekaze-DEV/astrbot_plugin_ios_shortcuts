@@ -24,8 +24,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "name": "地图直达",
             "default_app": "auto",
             "default_mode": "car",
-            "include_raw": True,
-            "max_raw_chars": 256,
         },
         "channels": {
             "enabled": ["email"],

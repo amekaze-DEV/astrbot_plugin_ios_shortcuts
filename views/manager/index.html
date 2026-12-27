@@ -152,7 +152,7 @@
   <main class="grid">
     <section class="card span2">
       <h2>解析预览 <span class="tag">不发送，仅预览</span></h2>
-      <p class="section-hint">粘贴高德 / 百度 / 腾讯地图分享链接或文本，查看统一 Intent、快捷指令 URL 与三家 iOS 深链写法。</p>
+      <p class="section-hint">粘贴高德 / 百度 / 腾讯地图分享链接或文本，查看统一 Intent 与三家地图 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://）。</p>
       <div class="field">
         <textarea id="parse-input" placeholder="例如：高德地图 导航到灵隐寺 120.149,30.247&#10;或 https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"></textarea>
       </div>
@@ -168,7 +168,7 @@
       <p class="section-hint">修改常用项并立即校验、热重载；密钥与凭证请在右下角「高级配置」填写。</p>
       <div class="row">
         <div class="field">
-          <label for="q-name">捷径名称（需与 iPhone 快捷指令同名）</label>
+          <label for="q-name">标签名（邮件主题前缀，如 [地图直达]）</label>
           <input id="q-name" type="text" maxlength="64" />
         </div>
         <div class="field">
@@ -261,7 +261,7 @@
       <h2>已绑定用户 <span class="tag" id="bindings-count"></span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>用户标识</th><th>绑定（脱敏）</th><th>捷径名覆盖</th><th>更新时间</th></tr></thead>
+          <thead><tr><th>用户标识</th><th>绑定（脱敏）</th><th>标签名覆盖</th><th>更新时间</th></tr></thead>
           <tbody id="bindings-body"></tbody>
         </table>
       </div>
@@ -426,7 +426,7 @@
   function render(data) {
     state.data = data;
     var p = data.plugin || {};
-    $("subtitle").textContent = "v" + (p.version || "") + " · 捷径「" + (p.shortcut_name || "未命名") + "」 · 通道顺序 " + ((data.channel_order || []).join(" → ") || "—");
+    $("subtitle").textContent = "v" + (p.version || "") + " · 标签「" + (p.shortcut_name || "未命名") + "」 · 通道顺序 " + ((data.channel_order || []).join(" → ") || "—");
     if (p.disabled) {
       pill("禁用态（待补配置）", "warn");
     } else {
@@ -520,7 +520,7 @@
         "<dt>起点</dt><dd>" + esc(frm) + "</dd>" +
         "<dt>出行方式</dt><dd>" + esc(it.mode || "—") + "</dd>" +
         "</dl>" +
-        '<div class="field" style="margin-top: 10px"><label>快捷指令 URL（shortcuts://run-shortcut…）</label>' +
+        '<div class="field" style="margin-top: 10px"><label>iOS 功能 URL（Deep Link，主链接）</label>' +
         '<textarea id="parse-url" class="url" readonly>' + esc(res.url || "") + "</textarea></div>" +
         '<div class="inline" style="margin-bottom: 8px"><button id="btn-copy-url" class="btn sm" type="button">复制 URL</button></div>' +
         '<div class="links">' +

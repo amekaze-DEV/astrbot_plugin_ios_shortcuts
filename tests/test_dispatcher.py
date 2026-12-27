@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
-from astrbot_plugin_ios_shortcuts.core.shortcut_url import parse_shortcut_url
 from astrbot_plugin_ios_shortcuts.rules import (
     ResolvedLink,
     ShortLinkError,
@@ -121,23 +122,28 @@ async def test_handle_text_success_generates_url_and_sends(tmp_path):
     assert out.intent.type == "nav" and out.intent.name == "灵隐寺"
     assert out.intent.to.sys == "gcj02"
 
-    # URL 契约与往返
-    url = out.shortcut_url
-    assert url.startswith("shortcuts://run-shortcut?name=")
-    parsed = parse_shortcut_url(url)
-    assert parsed["name"] == "地图直达"
-    assert parsed["intent"].type == "nav"
-    assert parsed["intent"].name == "灵隐寺"
-    assert parsed["intent"].to.lat == pytest.approx(30.247)
+    # 主链接为高德地图 iOS 功能 URL（Deep Link），可直接在 iPhone 打开高德导航
+    url = out.deep_link
+    assert url.startswith("iosamap://navi?")
+    q = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    assert q["sourceApplication"] == ["astrbot"]
+    assert q["poiname"] == ["灵隐寺"]
+    assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
+    assert q["dev"] == ["0"] and q["style"] == ["2"]
 
     # 投递调用与回执脱敏
     to, message = rig.channel.calls[0]
     assert to == "me@example.com"
     assert message.url == url
+    assert message.url_label == "在高德地图中打开"
+    assert [name for name, _ in message.alt_links] == ["百度地图", "腾讯地图"]
+    assert message.alt_links[0][1].startswith("baidumap://map/navi?")
+    assert message.alt_links[1][1].startswith("qqmap://map/routeplan?")
     assert "高德地图" in message.subject and "灵隐寺" in message.subject
     from astrbot_plugin_ios_shortcuts.channels.base import render_email_body
 
-    assert url in render_email_body(message)
+    body = render_email_body(message)
+    assert url in body and "其他地图 App：" in body and "百度地图：" in body
     assert "已发送到 m***@example.com" in out.user_message
     assert "me@example.com" not in out.user_message
 
@@ -225,10 +231,10 @@ async def test_parse_only_roundtrip_and_errors(tmp_path):
         "https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"
     )
     assert error is None and intent.type == "loc"
-    parsed = parse_shortcut_url(url)
-    assert parsed["intent"].name == "西湖" and parsed["intent"].to.lat == pytest.approx(
-        30.247
-    )
+    assert url.startswith("iosamap://viewMap?")
+    q = parse_qs(urlsplit(url).query)
+    assert q["poiname"] == ["西湖"]
+    assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
     assert rig.channel.calls == []  # parse_only 绝不发送
 
     intent2, url2, error2 = await rig.dispatcher.parse_only("毫无关系的一段话")
@@ -257,18 +263,19 @@ async def test_duplicate_message_within_ttl_is_skipped(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_binding_shortcut_name_override_and_raw_toggle(tmp_path):
-    rig = Rig(tmp_path, config=make_config(shortcut__include_raw=False))
+async def test_binding_name_override_in_subject_and_deep_link(tmp_path):
+    rig = Rig(tmp_path)
     await rig.bind()
     await rig.binder.set_shortcut_name(IDENTITY, "回家导航")
     out = await rig.dispatcher.handle_text(
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
     )
     assert out.delivery.ok
-    parsed = parse_shortcut_url(out.shortcut_url)
-    assert parsed["name"] == "回家导航"
-    assert "raw" not in parsed["payload"]
-    assert "回家导航" in rig.channel.calls[0][1].subject
+    assert out.deep_link.startswith("iosamap://navi?")
+    message = rig.channel.calls[0][1]
+    assert "回家导航" in message.subject
+    assert message.url_label == "在高德地图中打开"
+    assert "回家导航" not in message.url  # 深链本身与标签名无关
 
 
 @pytest.mark.asyncio
@@ -297,9 +304,11 @@ async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
     to, message = rig.channel.calls[0]
     assert to == "me@example.com"
     assert "通道测试" in message.subject
-    assert message.url and message.url.startswith("shortcuts://run-shortcut?name=")
-    parsed = parse_shortcut_url(message.url)
-    assert parsed["intent"].type == "nav" and parsed["intent"].name == "西湖风景名胜区"
+    assert message.url and message.url.startswith("iosamap://navi?")
+    q = parse_qs(urlsplit(message.url).query)
+    assert q["poiname"] == ["西湖风景名胜区"]
+    assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
+    assert message.url_label == "在高德地图中打开"
 
     # 未绑定且未指定 target → 无可用通道
     rig2 = Rig(tmp_path / "2")

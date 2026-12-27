@@ -1,4 +1,4 @@
-"""`/sc doctor` 自检报告：配置校验、通道连通性/统计、规则状态、捷径名与安全开关。"""
+"""`/sc doctor` 自检报告：配置校验、通道连通性/统计、规则状态、标签名与安全开关。"""
 
 from __future__ import annotations
 
@@ -71,10 +71,10 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
     )
     lines.append("   启用：" + (", ".join(enabled) if enabled else "（无）"))
 
-    # 4) 捷径名
+    # 4) 标签名
     short_name = str(plugin.cfg.get("shortcut.name", "") or "").strip()
     lines.append(
-        f"4) 捷径名称：{short_name or '❌ 未配置'}（需与 iPhone 快捷指令 App 中名称完全一致）"
+        f"4) 标签名：{short_name or '❌ 未配置'}（用于邮件主题前缀，如 [{short_name or '标签'}][高德地图·导航 → 目的地]）"
     )
 
     # 5) 安全开关

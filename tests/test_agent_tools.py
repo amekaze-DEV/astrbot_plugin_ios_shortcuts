@@ -228,7 +228,7 @@ async def test_natural_language_examples_via_tools(plugin):
         assert "tencent" in final_get
         assert plugin.cfg.get("channels.mail_tencent.template_id") == "12345"
 
-        # 示例 2：“把捷径名字改成 回家导航”
+        # 示例 2：“把标签名改成 回家导航”
         preview2 = await plugin.ios_shortcuts_set_config(
             ADMIN, "shortcut.name", "回家导航", False
         )

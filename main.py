@@ -2,7 +2,7 @@
 
 职责：
     - 注册 /sc 指令组（setup / config / bind / confirm / parse / test / doctor / contract / rule）
-    - 自动监听消息：解析高德/百度/腾讯地图分享 → 生成 iOS 快捷指令 URL → 投递到绑定邮箱
+    - 自动监听消息：解析高德/百度/腾讯地图分享 → 生成对应地图 App 的 iOS 功能 URL（Deep Link）→ 投递到绑定邮箱
     - 注册 LLM 工具（Agent 配置助手）
     - 生命周期管理（initialize / terminate）
 """
@@ -64,7 +64,7 @@ def _chunks(text: str, size: int = 1800) -> list[str]:
 
 
 class IosShortcutsPlugin(Star):
-    """iOS 快捷指令 URL 拼接器插件。"""
+    """iOS 地图直达 URL 拼接器插件（iosamap:// / baidumap:// / qqmap://）。"""
 
     def __init__(self, context: Context, config=None) -> None:
         try:
@@ -401,14 +401,13 @@ class IosShortcutsPlugin(Star):
 
     @sc.command("parse")
     async def sc_parse(self, event: AstrMessageEvent, text: GreedyStr):
-        """只解析并展示 Intent 与生成的快捷指令 URL，不发送：/sc parse <分享文本或链接>"""
+        """只解析并展示 Intent 与生成的 iOS 地图功能 URL（Deep Link），不发送：/sc parse <分享文本或链接>"""
         body = (text or "").strip()
         if not body:
             yield event.plain_result(
                 "用法：/sc parse <地图分享文本或链接>\n例如：/sc parse https://surl.amap.com/xxxxx"
             )
             return
-        identity = self._identity(event)
         intent, rule_name = None, None
         intent, error, rule_name = await self.dispatcher.parse_text(body)
         if intent is None:
@@ -417,12 +416,12 @@ class IosShortcutsPlugin(Star):
             )
             return
         try:
-            url = self.dispatcher.build_url(
-                intent, await self._user_shortcut_name(identity)
-            )
+            url = self.dispatcher.build_url(intent)
         except ValueError as exc:
             yield event.plain_result(f"❌ 生成 URL 失败：{redact_text(str(exc))}")
             return
+        links = contract.build_deep_links(intent)
+        primary_app = contract.resolve_primary_app(intent)
         lines = ["【解析结果】（仅预览，未发送）"]
         if rule_name:
             lines.append(f"命中规则：{rule_name}")
@@ -450,13 +449,21 @@ class IosShortcutsPlugin(Star):
         if raw_preview:
             lines.append(f"原始文本：{raw_preview}")
         lines.append("")
-        lines.append("生成的快捷指令 URL：")
+        lines.append(
+            f"iOS 功能 URL（{APP_LABELS.get(primary_app, primary_app)}，点击或复制到 Safari 打开）："
+        )
         lines.append(url)
+        others = [k for k in contract.APP_ORDER if k != primary_app and links.get(k)]
+        if others:
+            lines.append("")
+            lines.append("其他地图 App：")
+            for k in others:
+                lines.append(f"{APP_LABELS.get(k, k)}：{links[k]}")
         yield event.plain_result("\n".join(lines))
 
     @sc.command("test")
     async def sc_test(self, event: AstrMessageEvent):
-        """向自己绑定的邮箱发送一条测试消息（示例快捷指令链接）"""
+        """向自己绑定的邮箱发送一条测试消息（示例 iOS 地图功能 URL）"""
         identity = self._identity(event)
         binding = await self.binder.get_binding(identity)
         if binding is None or not binding.is_bound:
@@ -479,7 +486,7 @@ class IosShortcutsPlugin(Star):
 
     @sc.command("doctor")
     async def sc_doctor(self, event: AstrMessageEvent):
-        """自检：配置、通道连通性、捷径名、规则与绑定情况"""
+        """自检：配置、通道连通性、标签名、规则与绑定情况"""
         report = await build_doctor_report(self, self._identity(event))
         if self._alerts:
             report += "\n8) 最近告警：\n" + "\n".join(
@@ -491,7 +498,7 @@ class IosShortcutsPlugin(Star):
 
     @sc.command("contract")
     async def sc_contract(self, event: AstrMessageEvent):
-        """输出快捷指令输入 JSON 契约及高德/百度/腾讯 iOS 深链写法（搭建捷径用）"""
+        """输出高德/百度/腾讯地图 iOS 功能 URL（iosamap:// / baidumap:// / qqmap://）写法与参数说明"""
         for chunk in _chunks(contract.build_contract_text()):
             yield event.plain_result(chunk)
 

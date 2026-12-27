@@ -331,25 +331,16 @@ class ConfigManager:
         def warn(path: str, msg: str) -> None:
             issues.append(ConfigIssue("warning", path, msg))
 
-        # 1) 快捷指令
+        # 1) 标签与默认策略
         name = str(self.get("shortcut.name", "") or "").strip()
         if not name:
-            err(
-                "shortcut.name",
-                "捷径名称不能为空（必须与 iPhone 快捷指令 App 中的名称一致）",
-            )
+            err("shortcut.name", "标签名不能为空（用于邮件主题前缀，如 [地图直达]）")
         elif len(name) > 64:
-            err("shortcut.name", "捷径名称不能超过 64 个字符")
+            err("shortcut.name", "标签名不能超过 64 个字符")
         if self.get("shortcut.default_app", "auto") not in APPS:
             err("shortcut.default_app", f"默认地图 App 非法，可选 {APPS}")
         if self.get("shortcut.default_mode", "car") not in MODES:
             err("shortcut.default_mode", f"默认出行方式非法，可选 {MODES}")
-        try:
-            max_raw = int(self.get("shortcut.max_raw_chars", 256))
-            if max_raw < 0 or max_raw > 2000:
-                err("shortcut.max_raw_chars", "raw 最大长度需在 0~2000 之间")
-        except (TypeError, ValueError):
-            err("shortcut.max_raw_chars", "必须为整数")
 
         # 2) 通道
         enabled = self.get("channels.enabled", ["email"])

@@ -84,7 +84,7 @@ def binding_status_text(identity: str, binding: Binding | None) -> str:
     return (
         f"用户 {identity} 的绑定状态：\n"
         f"- 邮箱：{email}\n"
-        f"- 捷径名覆盖：{binding.shortcut_name or '（使用全局 shortcut.name）'}\n"
+        f"- 标签名覆盖：{binding.shortcut_name or '（使用全局 shortcut.name）'}\n"
         f"- 偏好：{prefs}"
     )
 

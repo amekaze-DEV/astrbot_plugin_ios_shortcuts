@@ -1,4 +1,4 @@
-"""消息调度：解析 → 绑定检查 → 构建快捷指令 URL → 投递 → 回执。"""
+"""消息调度：解析 → 绑定检查 → 构建 iOS 地图功能 URL（Deep Link） → 投递 → 回执。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import uuid
 from dataclasses import dataclass
 
 from ..channels.base import Message, render_email_html
+from ..core import contract
 from ..core.intent import (
     APP_LABELS,
     MODE_LABELS,
@@ -18,7 +19,6 @@ from ..core.intent import (
     display_name,
 )
 from ..core.redact import redact_text
-from ..core.shortcut_url import build_shortcut_url
 from ..rules.base import ParseContext, RuleRegistry, ShortLinkError, ShortLinkResolver
 from .binder import Binder, Contact
 from .config_manager import ConfigManager
@@ -30,7 +30,7 @@ class HandleOutcome:
     matched: bool = False
     rule: str | None = None
     intent: Intent | None = None
-    shortcut_url: str | None = None
+    deep_link: str | None = None
     delivery: DeliveryResult | None = None
     user_message: str = ""
     needs_bind: bool = False
@@ -110,25 +110,22 @@ class Dispatcher:
             return intent, None, rule.name
         return None, last_error or "未能从分享内容中提取有效位置", candidates[0].name
 
-    def build_url(self, intent: Intent, shortcut_name: str | None = None) -> str:
-        include_raw = self.config.get_bool("shortcut.include_raw", True)
-        max_raw = self.config.get_int("shortcut.max_raw_chars", 256)
-        return build_shortcut_url(
-            intent,
-            self._shortcut_name(shortcut_name),
-            include_raw=include_raw,
-            max_raw=max_raw,
-        )
+    def build_url(self, intent: Intent) -> str:
+        """生成分享来源 App 对应的 iOS 功能 URL（Deep Link，如 iosamap://…）。"""
+        errors = intent.validate()
+        if errors:
+            raise ValueError("Intent 校验失败: " + "; ".join(errors))
+        return contract.primary_deep_link(intent)
 
     async def parse_only(
-        self, text: str, shortcut_name: str | None = None
+        self, text: str
     ) -> tuple[Intent | None, str | None, str | None]:
-        """仅解析并生成 URL，不发送（/sc parse 用）。"""
+        """仅解析并生成 iOS 功能 URL，不发送（/sc parse 用）。"""
         intent, error, _rule = await self.parse_text(text)
         if intent is None:
             return None, None, error or "未匹配任何地图分享规则"
         try:
-            url = self.build_url(intent, shortcut_name)
+            url = self.build_url(intent)
         except ValueError as exc:
             return intent, None, f"生成 URL 失败：{exc}"
         return intent, url, None
@@ -138,8 +135,10 @@ class Dispatcher:
         self, intent: Intent, contact: Contact, shortcut_name: str | None = None
     ) -> Message:
         name = self._shortcut_name(shortcut_name or contact.shortcut_name)
-        url = self.build_url(intent, name)
-        app_label = APP_LABELS.get(intent.app, intent.app)
+        app = contract.resolve_primary_app(intent)
+        links = contract.build_deep_links(intent)
+        url = links[app]
+        app_label = APP_LABELS.get(app, app)
         type_label = TYPE_LABELS.get(intent.type, intent.type)
         mode_label = MODE_LABELS.get(intent.mode or "", "")
         dest = display_name(intent)
@@ -149,21 +148,26 @@ class Dispatcher:
             lines.append(f"地址：{intent.addr}")
         if mode_label and intent.type in ("route", "nav"):
             lines.append(f"出行方式：{mode_label}")
-        lines.append(f"点击下方链接，在 iPhone 上触发「{name}」快捷指令。")
+        lines.append(f"点击下方链接，在 iPhone 上用{app_label}打开。")
         text_body = "\n".join(lines)
         seed = f"{url}|{contact.email or ''}|{contact.identity or ''}"
         dedup_key = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-        html = render_email_html(
-            Message(subject=subject, text=text_body, url=url, intent=intent)
-        )
-        return Message(
+        alt_links = [
+            (APP_LABELS.get(k, k), links[k])
+            for k in contract.APP_ORDER
+            if k != app and links.get(k)
+        ]
+        message = Message(
             subject=subject,
             text=text_body,
-            html=html,
             url=url,
+            url_label=f"在{app_label}中打开",
+            alt_links=alt_links,
             intent=intent,
             dedup_key=dedup_key,
         )
+        message.html = render_email_html(message)
+        return message
 
     # ---------- 自动处理 ----------
     async def handle_text(
@@ -242,7 +246,7 @@ class Dispatcher:
                 rule=rule_name,
                 intent=intent,
                 error=str(exc),
-                user_message=f"生成快捷指令 URL 失败：{redact_text(str(exc))}",
+                user_message=f"生成地图链接失败：{redact_text(str(exc))}",
                 trace_id=trace_id,
             )
         result = await self.delivery.deliver(contact, message, user_key=identity)
@@ -251,7 +255,7 @@ class Dispatcher:
         )
         if result.ok:
             masked = contact.describe(target_kind)
-            msg = f"已解析为「{APP_LABELS.get(intent.app, intent.app)}·{TYPE_LABELS.get(intent.type, intent.type)} → {display_name(intent)}」，并已发送到 {masked}，请在 iPhone 上查收并点击链接触发捷径。"
+            msg = f"已解析为「{APP_LABELS.get(intent.app, intent.app)}·{TYPE_LABELS.get(intent.type, intent.type)} → {display_name(intent)}」，并已发送到 {masked}，请在 iPhone 上查收并点击链接直接打开地图 App。"
         elif result.duplicate:
             msg = "这条分享刚刚已经发送过，已跳过重复发送（去重窗口内不会重复扣费）。"
         else:
@@ -272,7 +276,7 @@ class Dispatcher:
             matched=True,
             rule=rule_name,
             intent=intent,
-            shortcut_url=message.url,
+            deep_link=message.url,
             delivery=result,
             user_message=msg,
             error=None if result.ok else result.error,
@@ -331,7 +335,7 @@ class Dispatcher:
         )
         message.subject = "[地图直达] 通道测试（示例链接）"
         message.text = (
-            "这是一条通道测试消息，下方链接为示例快捷指令 URL，可验证邮件渲染与点击是否正常。\n"
+            "这是一条通道测试消息，下方链接为示例 iOS 地图功能 URL（高德 iosamap://），可验证邮件渲染与点击是否正常。\n"
             + message.text
         )
         message.html = render_email_html(message)

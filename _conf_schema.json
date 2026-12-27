@@ -1,13 +1,13 @@
 {
   "shortcut": {
     "type": "object",
-    "description": "快捷指令",
+    "description": "标签与默认策略",
     "items": {
       "name": {
         "type": "string",
-        "description": "捷径名称",
+        "description": "标签名（邮件主题前缀）",
         "default": "地图直达",
-        "hint": "必须与 iPhone 快捷指令 App 中的捷径名称完全一致（最多 64 字符）"
+        "hint": "用于邮件主题前缀（如 [地图直达]）与绑定用户覆盖名，最多 64 字符"
       },
       "default_app": {
         "type": "string",
@@ -22,17 +22,6 @@
         "default": "car",
         "options": ["car", "walk", "ride", "bus"],
         "labels": ["驾车", "步行", "骑行", "公交"]
-      },
-      "include_raw": {
-        "type": "bool",
-        "description": "payload 中携带原始分享文本 raw",
-        "default": true,
-        "hint": "关闭后 URL 更短，便于邮件传输"
-      },
-      "max_raw_chars": {
-        "type": "int",
-        "description": "raw 字段最大长度",
-        "default": 256
       }
     }
   },

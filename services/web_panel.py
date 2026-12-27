@@ -34,7 +34,11 @@ ROUTE_SPECS: tuple[tuple[str, list[str], str], ...] = (
         "管理台：聚合状态（配置/通道/规则/绑定/告警，敏感字段脱敏）",
     ),
     (f"{ROUTE_PREFIX}/config", ["POST"], "管理台：修改单项或批量配置并校验"),
-    (f"{ROUTE_PREFIX}/parse", ["POST"], "管理台：预览解析结果与快捷指令 URL（不发送）"),
+    (
+        f"{ROUTE_PREFIX}/parse",
+        ["POST"],
+        "管理台：预览解析结果与 iOS 地图功能 URL（不发送）",
+    ),
     (f"{ROUTE_PREFIX}/test", ["POST"], "管理台：向指定地址发送一条测试消息"),
     (f"{ROUTE_PREFIX}/rule", ["POST"], "管理台：规则启停/重载/列表"),
 )
@@ -221,7 +225,7 @@ async def apply_config_updates(
 async def preview_parse(
     plugin, payload: dict[str, Any]
 ) -> tuple[bool, str, dict[str, Any]]:
-    """只解析并生成 URL + 各平台深链预览，不发送。"""
+    """只解析并生成 iOS 地图功能 URL（Deep Link）预览，不发送。"""
     if plugin.dispatcher is None:
         return False, "调度器未初始化，请检查插件是否已加载", {}
     text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else ""
@@ -230,10 +234,8 @@ async def preview_parse(
     intent, error, rule = await plugin.dispatcher.parse_text(text)
     if intent is None:
         return False, error or "未匹配任何地图规则", {}
-    try:
-        url = plugin.dispatcher.build_url(intent)
-    except ValueError as exc:
-        return False, f"生成 URL 失败: {exc}", {}
+    links = contract.build_deep_links(intent)
+    primary_app = contract.resolve_primary_app(intent)
     return (
         True,
         "解析成功",
@@ -249,8 +251,9 @@ async def preview_parse(
                 "mode": intent.mode,
                 "raw": (intent.raw or "")[:200],
             },
-            "url": url,
-            "deep_links": contract.build_deep_links(intent),
+            "primary_app": primary_app,
+            "url": links.get(primary_app, ""),
+            "deep_links": links,
         },
     )
 

@@ -21,7 +21,7 @@ def make_msg(dedup_key: str | None = "dk-1") -> Message:
     return Message(
         subject="测试主题",
         text="测试正文",
-        url="shortcuts://run-shortcut?name=x&input=text&text=%7B%7D",
+        url="iosamap://navi?sourceApplication=astrbot&lat=30.247&lon=120.149&dev=0",
         intent=sample_intent(),
         dedup_key=dedup_key,
     )

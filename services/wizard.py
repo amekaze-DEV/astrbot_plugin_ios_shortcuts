@@ -289,6 +289,6 @@ class SetupWizard:
             f"- 邮件通道：{_PROVIDER_LABELS.get(provider, '未变更')}（mail_provider={cfg.get('channels.mail_provider')}）",
             f"- 绑定状态：{bound}",
             f"- 自动触发：{'已开启' if auto else '已关闭'}",
-            "- 后续建议：/sc doctor 自检；/sc test 发测试消息；/sc contract 查看快捷指令契约",
+            "- 后续建议：/sc doctor 自检；/sc test 发测试消息；/sc contract 查看三家地图 iOS URL Scheme 说明",
         ]
         return "\n".join(lines)

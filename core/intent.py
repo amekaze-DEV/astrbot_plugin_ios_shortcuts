@@ -19,8 +19,6 @@ APPS = ("amap", "baidu", "qqmap", "auto")
 SYS_VALUES = ("gcj02", "bd09", "wgs84")
 MODES = ("car", "walk", "ride", "bus")
 
-PAYLOAD_VERSION = 1
-
 # 坐标转换后的目标坐标系（规则层已经按来源标注，这里只做展示用映射）
 APP_LABELS = {
     "amap": "高德地图",
@@ -118,57 +116,6 @@ class Intent:
 
     def is_valid(self) -> bool:
         return not self.validate()
-
-    def to_payload(
-        self, *, include_raw: bool = True, max_raw: int = 256
-    ) -> dict[str, Any]:
-        """输出快捷指令短键 JSON（空字段省略，尽量短）。"""
-        payload: dict[str, Any] = {"v": PAYLOAD_VERSION, "a": self.type}
-        if self.app:
-            payload["app"] = self.app
-        if self.name:
-            payload["name"] = self.name
-        if self.addr:
-            payload["addr"] = self.addr
-        if self.to is not None:
-            payload["to"] = self.to.to_dict()
-        if self.from_ is not None:
-            payload["from"] = self.from_.to_dict()
-        if self.mode:
-            payload["mode"] = self.mode
-        if include_raw and self.raw:
-            limit = max(0, int(max_raw))
-            payload["raw"] = self.raw[:limit] if limit else ""
-            if not limit:
-                payload.pop("raw")
-        return payload
-
-    @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> Intent:
-        """从短键 JSON 还原 Intent（parse_shortcut_url / 测试用）。"""
-        if not isinstance(payload, dict):
-            raise ValueError("payload 必须为对象")  # noqa: TRY004 - 统一按 ValueError 契约抛给调用方
-        version = payload.get("v", PAYLOAD_VERSION)
-        if version != PAYLOAD_VERSION:
-            raise ValueError(f"不支持的 payload 版本: {version!r}")
-        try:
-            intent_type = payload["a"]
-        except KeyError as exc:
-            raise ValueError("payload 缺少字段 a(type)") from exc
-        intent = cls(
-            type=str(intent_type),
-            app=str(payload.get("app", "auto")),
-            name=payload.get("name"),
-            addr=payload.get("addr"),
-            to=Coord.from_dict(payload["to"]) if payload.get("to") else None,
-            from_=Coord.from_dict(payload["from"]) if payload.get("from") else None,
-            mode=payload.get("mode"),
-            raw=str(payload.get("raw", "") or ""),
-        )
-        errors = intent.validate()
-        if errors:
-            raise ValueError("payload 校验失败: " + "; ".join(errors))
-        return intent
 
 
 def display_name(intent: Intent | None, fallback: str = "目的地") -> str:
