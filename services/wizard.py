@@ -10,7 +10,13 @@ from __future__ import annotations
 from ..core.redact import mask_email, redact_text
 from .binder import BindError, normalize_email
 
-_PROVIDER_CHOICES = {"1": "aliyun", "2": "tencent", "3": "smtp", "0": None}
+_PROVIDER_CHOICES = {
+    "1": "aliyun",
+    "2": "tencent",
+    "3": "smtp",
+    "4": "agently",
+    "0": None,
+}
 
 _FIELD_SPECS: dict[str, list[tuple[str, str, bool]]] = {
     # (配置路径, 提示, 是否可留空)
@@ -55,12 +61,20 @@ _FIELD_SPECS: dict[str, list[tuple[str, str, bool]]] = {
         ("channels.smtp.password", "SMTP 密码/授权码（可留空，回复 - 跳过）", True),
         ("channels.smtp.from_addr", "发件人邮箱地址", False),
     ],
+    "agently": [
+        (
+            "channels.mail_agently.cli_path",
+            "agently-cli 可执行文件路径（直接回复 - 使用默认 agently-cli；需先在服务器执行 agently-cli auth login 完成授权）",
+            True,
+        ),
+    ],
 }
 
 _PROVIDER_LABELS = {
     "aliyun": "阿里云 DirectMail",
     "tencent": "腾讯云 SES",
     "smtp": "通用 SMTP",
+    "agently": "QQ Agent 邮箱（agently-cli）",
 }
 
 _YES = {"y", "yes", "是", "1", "好", "ok", "确认"}
@@ -88,6 +102,7 @@ class SetupWizard:
             "  1) 阿里云邮件推送 DirectMail（推荐，API 自由正文，2000 封免费额度）\n"
             "  2) 腾讯云邮件推送 SES（模板制，需先申请邮件模板）\n"
             "  3) 通用 SMTP（SendCloud / 企业邮箱 / 阿里云 smtpdm.aliyun.com 等）\n"
+            "  4) QQ Agent 邮箱（agently-cli，需先在服务器执行 agently-cli auth login 完成设备授权）\n"
             "  0) 跳过凭证配置（仅配置绑定与自动触发）"
         )
 
@@ -110,7 +125,7 @@ class SetupWizard:
     # ---------- 各步骤 ----------
     async def _step_choose_mail(self, identity: str, session: dict, text: str) -> str:
         if text not in _PROVIDER_CHOICES:
-            return "请回复数字：1=阿里云 DirectMail，2=腾讯云 SES，3=通用 SMTP，0=跳过凭证配置，或回复「取消」。"
+            return "请回复数字：1=阿里云 DirectMail，2=腾讯云 SES，3=通用 SMTP，4=QQ Agent 邮箱，0=跳过凭证配置，或回复「取消」。"
         provider = _PROVIDER_CHOICES[text]
         session["data"]["provider"] = provider
         if provider is None:

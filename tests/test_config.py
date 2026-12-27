@@ -58,6 +58,17 @@ def test_tencent_missing_template_hint():
     assert tpl and "模板" in tpl[0].message
 
 
+def test_agently_provider_validation():
+    cfg = make_config(channels__mail_provider="agently")
+    assert [i for i in ConfigManager(cfg).validate() if i.level == "error"] == []
+    bad = make_config(
+        channels__mail_provider="agently",
+        channels__mail_agently__timeout_seconds=1,
+    )
+    errors = [i for i in ConfigManager(bad).validate() if i.level == "error"]
+    assert any(i.path == "channels.mail_agently.timeout_seconds" for i in errors)
+
+
 def test_smtp_and_sms_validation():
     cfg = make_config(
         channels__mail_provider="smtp",

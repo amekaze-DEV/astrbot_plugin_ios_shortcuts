@@ -22,6 +22,7 @@ from .base import (
     render_email_body,
     render_email_html,
 )
+from .mail_agently import MailAgentlyChannel
 from .mail_aliyun import MailAliyunChannel
 from .mail_tencent import MailTencentChannel
 from .sms_aliyun import SmsAliyunChannel
@@ -80,6 +81,7 @@ __all__ = [
     "ERROR_KINDS",
     "Channel",
     "ChannelError",
+    "MailAgentlyChannel",
     "MailAliyunChannel",
     "MailTencentChannel",
     "Message",

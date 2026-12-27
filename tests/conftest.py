@@ -57,6 +57,10 @@ def make_config(**overrides: Any) -> dict[str, Any]:
                 "from_email_address": "noreply@example.com",
                 "template_id": "",
             },
+            "mail_agently": {
+                "cli_path": "agently-cli",
+                "timeout_seconds": 25,
+            },
             "sms_common": {
                 "sign_name": "",
                 "template_id": "",

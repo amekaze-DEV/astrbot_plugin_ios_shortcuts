@@ -372,8 +372,8 @@ class ConfigManager:
         mail_provider = str(
             self.get("channels.mail_provider", "aliyun") or "aliyun"
         ).lower()
-        if mail_provider not in ("none", "smtp", "aliyun", "tencent"):
-            err("channels.mail_provider", "可选值为 none/smtp/aliyun/tencent")
+        if mail_provider not in ("none", "smtp", "aliyun", "tencent", "agently"):
+            err("channels.mail_provider", "可选值为 none/smtp/aliyun/tencent/agently")
         elif mail_provider != "none":
             if "email" not in enabled:
                 warn(
@@ -420,6 +420,21 @@ class ConfigManager:
                         if key == "template_id":
                             msg += "（SES 默认仅支持模板发信，请到控制台申请邮件模板）"
                         err(f"channels.mail_tencent.{key}", msg)
+            elif mail_provider == "agently":
+                try:
+                    agently_timeout = int(
+                        self.get("channels.mail_agently.timeout_seconds", 25)
+                    )
+                    if not (5 <= agently_timeout <= 120):
+                        err(
+                            "channels.mail_agently.timeout_seconds",
+                            "agently-cli 发送超时需为 5~120 秒",
+                        )
+                except (TypeError, ValueError):
+                    err(
+                        "channels.mail_agently.timeout_seconds",
+                        "agently-cli 发送超时必须为整数",
+                    )
 
         sms_provider = str(self.get("channels.sms_provider", "none") or "none").lower()
         if sms_provider not in ("none", "aliyun", "tencent", "baidu"):

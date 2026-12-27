@@ -51,8 +51,8 @@
         "type": "string",
         "description": "邮件服务商",
         "default": "aliyun",
-        "options": ["none", "smtp", "aliyun", "tencent"],
-        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES"]
+        "options": ["none", "smtp", "aliyun", "tencent", "agently"],
+        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agently-cli）"]
       },
       "sms_provider": {
         "type": "string",
@@ -103,6 +103,14 @@
           "region": {"type": "string", "description": "地域", "default": "ap-guangzhou"},
           "from_email_address": {"type": "string", "description": "发信地址", "default": ""},
           "template_id": {"type": "string", "description": "邮件模板 ID（模板变量需包含 url、subject、summary、name）", "default": ""}
+        }
+      },
+      "mail_agently": {
+        "type": "object",
+        "description": "QQ Agent 邮箱（agently-cli 命令行；需先在服务器执行 agently-cli auth login 完成 OAuth 授权）",
+        "items": {
+          "cli_path": {"type": "string", "description": "agently-cli 可执行文件路径（默认 agently-cli，自动查找 PATH 与 ~/.local/bin）", "default": "agently-cli"},
+          "timeout_seconds": {"type": "int", "description": "CLI 发送超时（秒，5~120）", "default": 25}
         }
       },
       "sms_common": {

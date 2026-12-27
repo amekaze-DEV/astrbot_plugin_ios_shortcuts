@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import sys
 import types
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from astrbot_plugin_ios_shortcuts.channels import (
     ChannelError,
+    MailAgentlyChannel,
     MailAliyunChannel,
     MailTencentChannel,
     Message,
@@ -612,6 +614,228 @@ async def test_mail_tencent_requires_template_and_sends_template_data(monkeypatc
     assert "高德地图" in data["subject"]
 
 
+# ---------------- QQ Agent 邮箱（agently-cli 子进程通道） ----------------
+
+
+def _fake_cli(tmp_path: Path) -> Path:
+    cli = tmp_path / "agently-cli"
+    cli.write_text("#!/bin/sh\n", encoding="utf-8")
+    return cli
+
+
+@pytest.mark.asyncio
+async def test_mail_agently_send_builds_html_and_parses_success(monkeypatch, tmp_path):
+    cli = _fake_cli(tmp_path)
+    channel = MailAgentlyChannel({"cli_path": str(cli), "timeout_seconds": 18})
+    calls = []
+
+    async def fake_run(exe, args, *, timeout, cwd=None):
+        calls.append(
+            {
+                "exe": exe,
+                "args": list(args),
+                "timeout": timeout,
+                "cwd": cwd,
+                "body": (Path(cwd) / "body.html").read_text(encoding="utf-8"),
+            }
+        )
+        return (
+            0,
+            json.dumps({"ok": True, "data": {"queued": True, "message_id": "msg_123"}}),
+            "",
+        )
+
+    monkeypatch.setattr(channel, "_run_cli", fake_run)
+    res = await channel.send("me@example.com", make_msg())
+    assert res.ok is True and res.provider_msg_id == "msg_123"
+    call = calls[0]
+    assert call["exe"] == str(cli)
+    assert call["timeout"] == 18.0
+    args = call["args"]
+    assert args[:2] == ["message", "+send"]
+    assert args[args.index("--to") + 1] == "me@example.com"
+    assert args[args.index("--body-file") + 1] == "./body.html"
+    assert args[args.index("--body-format") + 1] == "html"
+    assert "--confirmed" in args
+    assert "高德地图" in args[args.index("--subject") + 1]
+    # 写入 body.html 的 HTML 含快捷指令按钮与纯文本备选链接
+    assert "shortcuts://run-shortcut" in call["body"]
+    assert "点击触发捷径" in call["body"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rc, out, err, expected_kind, expected_retryable",
+    [
+        (
+            3,
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": {"type": "auth", "message": "authorization required"},
+                }
+            ),
+            "",
+            "auth",
+            False,
+        ),
+        (
+            7,
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": {"type": "rate_limit", "message": "too many requests"},
+                }
+            ),
+            "",
+            "rate_limit",
+            True,
+        ),
+        (
+            1,
+            json.dumps(
+                {"ok": False, "error": {"type": "server_error", "message": "internal"}}
+            ),
+            "",
+            "network",
+            True,
+        ),
+        (
+            2,
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": {"type": "invalid_request", "message": "bad recipient"},
+                }
+            ),
+            "",
+            "config",
+            False,
+        ),
+        (
+            6,
+            json.dumps(
+                {"ok": False, "error": {"type": "rejected", "message": "blacklisted"}}
+            ),
+            "",
+            "unknown",
+            False,
+        ),
+        (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "data": {
+                        "confirmation_required": True,
+                        "confirmation_token": "ctk_x",
+                    },
+                }
+            ),
+            "",
+            "config",
+            False,
+        ),
+    ],
+)
+async def test_mail_agently_error_mapping(
+    monkeypatch, tmp_path, rc, out, err, expected_kind, expected_retryable
+):
+    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
+
+    async def fake_run(exe, args, *, timeout, cwd=None):
+        return rc, out, err
+
+    monkeypatch.setattr(channel, "_run_cli", fake_run)
+    res = await channel.send("me@example.com", make_msg())
+    assert res.ok is False
+    assert res.error_kind == expected_kind
+    assert res.retryable is expected_retryable
+    assert res.error
+
+
+@pytest.mark.asyncio
+async def test_mail_agently_timeout_and_missing_cli(monkeypatch, tmp_path):
+    missing = MailAgentlyChannel({"cli_path": str(tmp_path / "no-such-cli")})
+    ok, msg = await missing.health_check()
+    assert ok is False and "agently-cli" in msg
+    res = await missing.send("me@example.com", make_msg())
+    assert res.ok is False and res.error_kind == "config"
+
+    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
+
+    async def boom(exe, args, *, timeout, cwd=None):
+        raise TimeoutError
+
+    monkeypatch.setattr(channel, "_run_cli", boom)
+    timed = await channel.send("me@example.com", make_msg())
+    assert timed.ok is False
+    assert timed.error_kind == "network" and timed.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_mail_agently_health_check_reads_auth_status(monkeypatch, tmp_path):
+    channel = MailAgentlyChannel({"cli_path": str(_fake_cli(tmp_path))})
+    seen = {}
+
+    async def fake_run(exe, args, *, timeout, cwd=None):
+        seen["args"] = list(args)
+        return (
+            0,
+            json.dumps(
+                {"ok": True, "data": {"logged_in": True, "status": "logged_in"}}
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(channel, "_run_cli", fake_run)
+    ok, msg = await channel.health_check()
+    assert ok is True and "已授权" in msg
+    assert seen["args"] == ["auth", "status"]
+
+    async def unauthed(exe, args, *, timeout, cwd=None):
+        return (
+            0,
+            json.dumps(
+                {"ok": True, "data": {"logged_in": False, "status": "not_logged_in"}}
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(channel, "_run_cli", unauthed)
+    ok2, msg2 = await channel.health_check()
+    assert ok2 is False and "auth login" in msg2
+
+
+@pytest.mark.asyncio
+async def test_mail_agently_real_subprocess_roundtrip(tmp_path):
+    cli = tmp_path / "agently-cli"
+    cli.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "message" ]; then\n'
+        '  printf \'%s\' \'{"ok":true,"data":{"queued":true}}\'\n'
+        "  exit 0\n"
+        "fi\n"
+        'printf \'%s\' \'{"ok":true,"data":{"logged_in":true,"status":"logged_in"}}\'\n',
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    channel = MailAgentlyChannel({"cli_path": str(cli), "timeout_seconds": 10})
+    ok, _msg = await channel.health_check()
+    assert ok is True
+    res = await channel.send("me@example.com", make_msg())
+    assert res.ok is True and res.provider_msg_id is None
+
+
+def test_build_channels_agently_provider():
+    from astrbot_plugin_ios_shortcuts.channels import build_channels
+
+    built = build_channels(make_config(channels__mail_provider="agently"))
+    assert set(built) == {"email"}
+    assert built["email"].provider == "agently"
+    assert built["email"].name == "mail_agently"
+
+
 # ---------------- 通道构造器注册表（P6 扩展机制） ----------------
 
 
@@ -629,6 +853,7 @@ def test_build_channels_from_registry_and_extension():
         ("email", "smtp"),
         ("email", "aliyun"),
         ("email", "tencent"),
+        ("email", "agently"),
         ("sms", "aliyun"),
         ("sms", "tencent"),
         ("sms", "baidu"),
