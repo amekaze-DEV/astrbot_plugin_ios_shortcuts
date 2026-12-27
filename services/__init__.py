@@ -1,0 +1,49 @@
+"""services 包：配置管理、持久化、绑定、投递调度、消息调度、向导与自检。"""
+
+from .binder import (
+    Binder,
+    BindError,
+    Binding,
+    Contact,
+    detect_channel,
+    normalize_email,
+    normalize_phone,
+)
+from .config_manager import ConfigIssue, ConfigManager, flatten_schema, load_schema
+from .delivery import (
+    ChannelStat,
+    CircuitBreaker,
+    DedupCache,
+    DeliveryResult,
+    DeliveryService,
+    RateLimiter,
+)
+from .dispatcher import Dispatcher, HandleOutcome
+from .doctor import build_doctor_report
+from .store import JsonStore
+from .wizard import SetupWizard
+
+__all__ = [
+    "BindError",
+    "Binder",
+    "Binding",
+    "ChannelStat",
+    "CircuitBreaker",
+    "ConfigIssue",
+    "ConfigManager",
+    "Contact",
+    "DedupCache",
+    "DeliveryResult",
+    "DeliveryService",
+    "Dispatcher",
+    "HandleOutcome",
+    "JsonStore",
+    "RateLimiter",
+    "SetupWizard",
+    "build_doctor_report",
+    "detect_channel",
+    "flatten_schema",
+    "load_schema",
+    "normalize_email",
+    "normalize_phone",
+]

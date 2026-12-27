@@ -1,0 +1,326 @@
+"""消息调度测试（P4/P8）：解析 → 绑定 → URL → 投递 → 回执 全链路。"""
+
+from __future__ import annotations
+
+import pytest
+from astrbot_plugin_ios_shortcuts.core.shortcut_url import parse_shortcut_url
+from astrbot_plugin_ios_shortcuts.rules import (
+    ResolvedLink,
+    ShortLinkError,
+    build_default_registry,
+)
+from astrbot_plugin_ios_shortcuts.services.binder import Binder
+from astrbot_plugin_ios_shortcuts.services.config_manager import ConfigManager
+from astrbot_plugin_ios_shortcuts.services.delivery import (
+    CircuitBreaker,
+    DedupCache,
+    DeliveryService,
+    RateLimiter,
+)
+from astrbot_plugin_ios_shortcuts.services.dispatcher import Dispatcher
+from astrbot_plugin_ios_shortcuts.services.store import JsonStore
+
+from tests.conftest import FakeChannel, make_config
+
+IDENTITY = "testplat:user-1"
+
+
+class FakeResolver:
+    def __init__(self, mapping=None):
+        self.mapping = mapping or {}
+        self.calls: list[str] = []
+
+    async def resolve(self, url: str) -> ResolvedLink:
+        self.calls.append(url)
+        item = self.mapping.get(url)
+        if item is None:
+            raise ShortLinkError("未配置的测试短链")
+        if isinstance(item, Exception):
+            raise item
+        if isinstance(item, ResolvedLink):
+            return item
+        return ResolvedLink(url=item)
+
+
+class FakeClock:
+    def __init__(self, start: float = 1_700_000_000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class Rig:
+    def __init__(self, tmp_path, config=None, resolver=None, script=None):
+        self.cfg_dict = config or make_config()
+        self.cfg = ConfigManager(self.cfg_dict)
+        self.store = JsonStore(tmp_path / "bindings.json")
+        self.binder = Binder(self.store)
+        self.registry = build_default_registry()
+        self.channel = FakeChannel(script=script)
+        self.clock = FakeClock()
+        self.resolver = resolver or FakeResolver()
+        self.delivery = DeliveryService(
+            {"email": self.channel},
+            self.cfg.get_list("channels.enabled", ["email"]),
+            limiter=RateLimiter(
+                daily_limit=200,
+                user_daily_limit=30,
+                cooldown_seconds=0,
+                clock=self.clock,
+            ),
+            breaker=CircuitBreaker(clock=self.clock),
+            dedup=DedupCache(ttl_seconds=300, clock=self.clock),
+            retry_count=0,
+            clock=self.clock,
+        )
+        self.dispatcher = Dispatcher(
+            self.registry, self.resolver, self.binder, self.delivery, self.cfg
+        )
+
+    async def bind(self, email="me@example.com", phone=None):
+        await self.binder.load()
+        await self.binder.bind_verified(IDENTITY, "email", email)
+        if phone:
+            await self.binder.bind_verified(IDENTITY, "phone", phone)
+
+
+@pytest.mark.asyncio
+async def test_handle_text_unmatched_is_silent(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.bind()
+    out = await rig.dispatcher.handle_text("今天天气不错", IDENTITY)
+    assert out.matched is False
+    assert out.user_message == ""
+    assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+async def test_handle_text_unbound_user_gets_bind_hint(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.binder.load()
+    out = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert out.matched is True and out.needs_bind is True
+    assert "/sc bind" in out.user_message
+    assert out.delivery is None
+    assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+async def test_handle_text_success_generates_url_and_sends(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.bind()
+    out = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert out.matched is True and out.delivery is not None and out.delivery.ok is True
+    assert out.rule == "amap"
+    assert out.intent.type == "nav" and out.intent.name == "灵隐寺"
+    assert out.intent.to.sys == "gcj02"
+
+    # URL 契约与往返
+    url = out.shortcut_url
+    assert url.startswith("shortcuts://run-shortcut?name=")
+    parsed = parse_shortcut_url(url)
+    assert parsed["name"] == "地图直达"
+    assert parsed["intent"].type == "nav"
+    assert parsed["intent"].name == "灵隐寺"
+    assert parsed["intent"].to.lat == pytest.approx(30.247)
+
+    # 投递调用与回执脱敏
+    to, message = rig.channel.calls[0]
+    assert to == "me@example.com"
+    assert message.url == url
+    assert "高德地图" in message.subject and "灵隐寺" in message.subject
+    from astrbot_plugin_ios_shortcuts.channels.base import render_email_body
+
+    assert url in render_email_body(message)
+    assert "已发送到 m***@example.com" in out.user_message
+    assert "me@example.com" not in out.user_message
+
+
+@pytest.mark.asyncio
+async def test_handle_text_short_link_resolution(tmp_path):
+    final = "https://wb.amap.com/?p=B0FF,30.247,120.149,%E8%A5%BF%E6%B9%96,%E6%9D%AD%E5%B7%9E,310000"
+    resolver = FakeResolver({"https://surl.amap.com/abc": final})
+    rig = Rig(tmp_path, resolver=resolver)
+    await rig.bind()
+    out = await rig.dispatcher.handle_text(
+        "看看这个位置 https://surl.amap.com/abc", IDENTITY
+    )
+    assert out.matched and out.delivery.ok
+    assert resolver.calls == ["https://surl.amap.com/abc"]
+    assert out.intent.type == "loc" and out.intent.name == "西湖"
+
+
+@pytest.mark.asyncio
+async def test_handle_text_short_link_failure_reports_error(tmp_path):
+    rig = Rig(tmp_path, resolver=FakeResolver())
+    await rig.bind()
+    out = await rig.dispatcher.handle_text("https://surl.amap.com/unknown", IDENTITY)
+    assert out.matched is True
+    assert out.delivery is None
+    assert out.error and "短链解析失败" in out.error
+    assert "未能解析" in out.user_message
+    assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+async def test_auto_trigger_disabled_blocks_send(tmp_path):
+    rig = Rig(tmp_path, config=make_config(security__auto_trigger=False))
+    await rig.bind()
+    out = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert out.matched is True and out.delivery is None
+    assert "自动触发已关闭" in out.user_message
+    assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+async def test_group_chat_restrictions(tmp_path):
+    rig = Rig(tmp_path, config=make_config(security__group_enabled=False))
+    await rig.bind()
+    # 群聊关闭：静默
+    assert (
+        await rig.dispatcher.handle_text(
+            "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY, is_private=False
+        )
+    ).matched is False
+    assert rig.channel.calls == []
+
+    rig2 = Rig(
+        tmp_path / "g",
+        config=make_config(
+            security__group_enabled=True, security__group_require_at=True
+        ),
+    )
+    await rig2.bind()
+    # 群聊开启但未 @机器人：静默
+    assert (
+        await rig2.dispatcher.handle_text(
+            "高德地图 导航到灵隐寺 120.149,30.247",
+            IDENTITY,
+            is_private=False,
+            mentioned=False,
+        )
+    ).matched is False
+    # @机器人后触发
+    out = await rig2.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247",
+        IDENTITY,
+        is_private=False,
+        mentioned=True,
+    )
+    assert out.matched and out.delivery.ok and len(rig2.channel.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_parse_only_roundtrip_and_errors(tmp_path):
+    rig = Rig(tmp_path)
+    intent, url, error = await rig.dispatcher.parse_only(
+        "https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"
+    )
+    assert error is None and intent.type == "loc"
+    parsed = parse_shortcut_url(url)
+    assert parsed["intent"].name == "西湖" and parsed["intent"].to.lat == pytest.approx(
+        30.247
+    )
+    assert rig.channel.calls == []  # parse_only 绝不发送
+
+    intent2, url2, error2 = await rig.dispatcher.parse_only("毫无关系的一段话")
+    assert intent2 is None and url2 is None and error2
+
+    intent3, _url3, error3 = await rig.dispatcher.parse_only(
+        "https://surl.amap.com/unknown"
+    )
+    assert intent3 is None and "短链解析失败" in error3
+
+
+@pytest.mark.asyncio
+async def test_duplicate_message_within_ttl_is_skipped(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.bind()
+    first = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert first.delivery.ok is True
+    second = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert second.delivery is not None and second.delivery.duplicate is True
+    assert "重复" in second.user_message
+    assert len(rig.channel.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_binding_shortcut_name_override_and_raw_toggle(tmp_path):
+    rig = Rig(tmp_path, config=make_config(shortcut__include_raw=False))
+    await rig.bind()
+    await rig.binder.set_shortcut_name(IDENTITY, "回家导航")
+    out = await rig.dispatcher.handle_text(
+        "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
+    )
+    assert out.delivery.ok
+    parsed = parse_shortcut_url(out.shortcut_url)
+    assert parsed["name"] == "回家导航"
+    assert "raw" not in parsed["payload"]
+    assert "回家导航" in rig.channel.calls[0][1].subject
+
+
+@pytest.mark.asyncio
+async def test_send_verification_code_goes_to_target_address(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.binder.load()
+    res = await rig.dispatcher.send_verification_code(
+        IDENTITY, "email", "new@example.com", "654321"
+    )
+    assert res.ok is True
+    assert len(rig.channel.calls) == 1
+    to, message = rig.channel.calls[0]
+    assert to == "new@example.com"
+    assert "验证码" in message.subject
+    assert "654321" in message.text
+    assert message.url is None
+    assert message.dedup_key is None
+
+
+@pytest.mark.asyncio
+async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.bind()
+    res = await rig.dispatcher.send_test_message(IDENTITY, "email")
+    assert res.ok is True
+    to, message = rig.channel.calls[0]
+    assert to == "me@example.com"
+    assert "通道测试" in message.subject
+    assert message.url and message.url.startswith("shortcuts://run-shortcut?name=")
+    parsed = parse_shortcut_url(message.url)
+    assert parsed["intent"].type == "nav" and parsed["intent"].name == "西湖风景名胜区"
+
+    # 未绑定且未指定 target → 无可用通道
+    rig2 = Rig(tmp_path / "2")
+    await rig2.binder.load()
+    res2 = await rig2.dispatcher.send_test_message("testplat:nobody", "email")
+    assert res2.ok is False and res2.error_kind == "config"
+
+
+@pytest.mark.asyncio
+async def test_default_app_config_applies_to_auto_intent(tmp_path):
+    rig = Rig(tmp_path, config=make_config(shortcut__default_app="baidu"))
+    await rig.bind()
+    # 声明式规则产出 app=auto，应按 default_app 填充为 baidu
+    rig.cfg.set(
+        "advanced.declarative_rules",
+        '[{"name": "demo", "pattern": "demo://p\\\\?lat=(?P<to_lat>-?\\\\d+\\\\.\\\\d+)&lng=(?P<to_lng>-?\\\\d+\\\\.\\\\d+)", "app": "auto", "type": "loc", "sys": "gcj02"}]',
+    )
+    rig.registry.set_declarative_rules(rig.cfg.declarative_valid_specs())
+    out = await rig.dispatcher.handle_text("demo://p?lat=30.247&lng=120.149", IDENTITY)
+    assert out.matched and out.intent is not None
+    assert out.intent.app == "baidu"
+    assert out.delivery.ok

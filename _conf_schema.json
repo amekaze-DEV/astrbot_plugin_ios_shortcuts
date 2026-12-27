@@ -1,0 +1,204 @@
+{
+  "shortcut": {
+    "type": "object",
+    "description": "快捷指令",
+    "items": {
+      "name": {
+        "type": "string",
+        "description": "捷径名称",
+        "default": "地图直达",
+        "hint": "必须与 iPhone 快捷指令 App 中的捷径名称完全一致（最多 64 字符）"
+      },
+      "default_app": {
+        "type": "string",
+        "description": "默认地图 App（app=auto 时使用）",
+        "default": "auto",
+        "options": ["auto", "amap", "baidu", "qqmap"],
+        "labels": ["自动", "高德地图", "百度地图", "腾讯地图"]
+      },
+      "default_mode": {
+        "type": "string",
+        "description": "默认出行方式",
+        "default": "car",
+        "options": ["car", "walk", "ride", "bus"],
+        "labels": ["驾车", "步行", "骑行", "公交"]
+      },
+      "include_raw": {
+        "type": "bool",
+        "description": "payload 中携带原始分享文本 raw",
+        "default": true,
+        "hint": "关闭后 URL 更短，便于邮件/短信传输"
+      },
+      "max_raw_chars": {
+        "type": "int",
+        "description": "raw 字段最大长度",
+        "default": 256
+      }
+    }
+  },
+  "channels": {
+    "type": "object",
+    "description": "投递通道",
+    "items": {
+      "enabled": {
+        "type": "list",
+        "description": "启用的通道及投递顺序",
+        "default": ["email"],
+        "options": ["email", "sms", "push"],
+        "labels": ["邮件", "短信", "Bark 推送"]
+      },
+      "mail_provider": {
+        "type": "string",
+        "description": "邮件服务商",
+        "default": "aliyun",
+        "options": ["none", "smtp", "aliyun", "tencent"],
+        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES"]
+      },
+      "sms_provider": {
+        "type": "string",
+        "description": "短信服务商（默认关闭；短信仅发固定模板提醒，不能带链接）",
+        "default": "none",
+        "options": ["none", "aliyun", "tencent", "baidu"],
+        "labels": ["不使用", "阿里云短信", "腾讯云短信", "百度智能云短信"]
+      },
+      "smtp": {
+        "type": "object",
+        "description": "通用 SMTP",
+        "items": {
+          "host": {"type": "string", "description": "SMTP 服务器", "default": ""},
+          "port": {"type": "int", "description": "端口", "default": 465},
+          "username": {"type": "string", "description": "用户名", "default": ""},
+          "password": {"type": "string", "description": "密码/授权码", "default": "", "secret": true},
+          "from_addr": {"type": "string", "description": "发件人邮箱", "default": ""},
+          "from_name": {"type": "string", "description": "发件人昵称", "default": "地图直达"},
+          "security": {
+            "type": "string",
+            "description": "加密方式",
+            "default": "ssl",
+            "options": ["ssl", "starttls", "none"],
+            "labels": ["SSL（465）", "STARTTLS（587）", "不加密"]
+          }
+        }
+      },
+      "mail_aliyun": {
+        "type": "object",
+        "description": "阿里云邮件推送 DirectMail",
+        "items": {
+          "access_key_id": {"type": "string", "description": "AccessKey ID", "default": ""},
+          "access_key_secret": {"type": "string", "description": "AccessKey Secret", "default": "", "secret": true},
+          "account_name": {"type": "string", "description": "发信地址 AccountName", "default": ""},
+          "address_type": {"type": "int", "description": "地址类型（1=发信地址，0=随机账号）", "default": 1},
+          "from_alias": {"type": "string", "description": "发件人昵称", "default": "地图直达"},
+          "reply_to_address": {"type": "bool", "description": "使用回信地址", "default": true},
+          "region": {"type": "string", "description": "地域", "default": "cn-hangzhou"},
+          "endpoint": {"type": "string", "description": "接入点", "default": "dm.aliyuncs.com"}
+        }
+      },
+      "mail_tencent": {
+        "type": "object",
+        "description": "腾讯云邮件推送 SES（模板制）",
+        "items": {
+          "secret_id": {"type": "string", "description": "SecretId", "default": ""},
+          "secret_key": {"type": "string", "description": "SecretKey", "default": "", "secret": true},
+          "region": {"type": "string", "description": "地域", "default": "ap-guangzhou"},
+          "from_email_address": {"type": "string", "description": "发信地址", "default": ""},
+          "template_id": {"type": "string", "description": "邮件模板 ID（模板变量需包含 url、subject、summary、name）", "default": ""}
+        }
+      },
+      "sms_common": {
+        "type": "object",
+        "description": "短信公共配置（模板制，变量禁止含链接）",
+        "items": {
+          "sign_name": {"type": "string", "description": "短信签名", "default": ""},
+          "template_id": {"type": "string", "description": "短信模板 ID", "default": ""},
+          "template_params": {"type": "string", "description": "模板变量名顺序（逗号分隔，可用 app/type/name/dest）", "default": "app,type,name"},
+          "name_max_len": {"type": "int", "description": "目的地名称截断长度", "default": 20}
+        }
+      },
+      "sms_aliyun": {
+        "type": "object",
+        "description": "阿里云短信",
+        "items": {
+          "access_key_id": {"type": "string", "description": "AccessKey ID", "default": ""},
+          "access_key_secret": {"type": "string", "description": "AccessKey Secret", "default": "", "secret": true},
+          "region": {"type": "string", "description": "地域", "default": "cn-hangzhou"},
+          "endpoint": {"type": "string", "description": "接入点", "default": "dysmsapi.aliyuncs.com"}
+        }
+      },
+      "sms_tencent": {
+        "type": "object",
+        "description": "腾讯云短信",
+        "items": {
+          "secret_id": {"type": "string", "description": "SecretId", "default": ""},
+          "secret_key": {"type": "string", "description": "SecretKey", "default": "", "secret": true},
+          "sdk_app_id": {"type": "string", "description": "SmsSdkAppId", "default": ""},
+          "region": {"type": "string", "description": "地域", "default": "ap-guangzhou"}
+        }
+      },
+      "sms_baidu": {
+        "type": "object",
+        "description": "百度智能云短信",
+        "items": {
+          "access_key_id": {"type": "string", "description": "AccessKey ID", "default": ""},
+          "secret_access_key": {"type": "string", "description": "SecretAccessKey", "default": "", "secret": true},
+          "signature_id": {"type": "string", "description": "签名 ID", "default": ""},
+          "endpoint": {"type": "string", "description": "接入点", "default": "https://smsv3.bj.baidubce.com"}
+        }
+      },
+      "bark": {
+        "type": "object",
+        "description": "Bark 推送（点击通知直接打开 shortcuts:// 链接）",
+        "items": {
+          "server_url": {"type": "string", "description": "Bark 服务地址", "default": "https://api.day.app"},
+          "key": {"type": "string", "description": "Bark Key", "default": "", "secret": true},
+          "group": {"type": "string", "description": "分组", "default": "地图直达"}
+        }
+      }
+    }
+  },
+  "security": {
+    "type": "object",
+    "description": "安全与限流",
+    "items": {
+      "admin_ids": {
+        "type": "list",
+        "description": "管理员 ID 列表（发送者 ID；AstrBot 管理员也会被识别）",
+        "default": []
+      },
+      "daily_limit": {"type": "int", "description": "全插件每日发送上限", "default": 200},
+      "user_daily_limit": {"type": "int", "description": "单用户每日发送上限", "default": 30},
+      "cooldown_seconds": {"type": "int", "description": "单用户冷却秒数", "default": 10},
+      "per_minute_limit": {"type": "int", "description": "单用户每分钟发送上限（0 表示不限）", "default": 5},
+      "auto_trigger": {"type": "bool", "description": "收到地图分享时自动触发发送", "default": true},
+      "group_enabled": {"type": "bool", "description": "是否响应群聊消息", "default": false},
+      "group_require_at": {"type": "bool", "description": "群聊需 @机器人 才触发", "default": true},
+      "bind_code_ttl_seconds": {"type": "int", "description": "绑定验证码有效期（秒）", "default": 600},
+      "bind_code_max_attempts": {"type": "int", "description": "绑定验证码最多尝试次数", "default": 5}
+    }
+  },
+  "advanced": {
+    "type": "object",
+    "description": "高级",
+    "items": {
+      "http_timeout_seconds": {"type": "float", "description": "HTTP/短链解析超时（秒）", "default": 8.0},
+      "retry_count": {"type": "int", "description": "失败重试次数（仅可重试错误）", "default": 2},
+      "circuit_fail_threshold": {"type": "int", "description": "熔断阈值（连续失败次数）", "default": 5},
+      "circuit_cooldown_seconds": {"type": "int", "description": "熔断冷却时间（秒）", "default": 120},
+      "short_link_cache_ttl_seconds": {"type": "int", "description": "短链解析缓存时间（秒）", "default": 3600},
+      "dedup_ttl_seconds": {"type": "int", "description": "重复消息去重时间（秒）", "default": 300},
+      "log_level": {
+        "type": "string",
+        "description": "插件日志级别",
+        "default": "INFO",
+        "options": ["DEBUG", "INFO", "WARNING", "ERROR"]
+      },
+      "disabled_rules": {"type": "list", "description": "停用的解析规则名列表", "default": []},
+      "declarative_rules": {
+        "type": "text",
+        "description": "声明式规则（JSON 数组）",
+        "default": "[]",
+        "hint": "无需写代码接入新来源；用 /sc rule scaffold <名称> 查看模板与说明"
+      }
+    }
+  }
+}

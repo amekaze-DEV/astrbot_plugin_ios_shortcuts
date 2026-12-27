@@ -1,0 +1,455 @@
+"""插件入口测试（P2/P8）：/sc 指令组、监听器、向导、端到端流程与降级。"""
+
+from __future__ import annotations
+
+import re
+import sys
+from types import SimpleNamespace
+
+import pytest
+from astrbot_plugin_ios_shortcuts.core.shortcut_url import parse_shortcut_url
+from astrbot_plugin_ios_shortcuts.main import IosShortcutsPlugin
+
+from tests.conftest import FakeChannel, FakeEvent, collect, make_config
+
+IDENTITY = "testplat:user-1"
+ADMIN = FakeEvent("x", sender_id="admin-1")
+
+
+@pytest.fixture
+def make_plugin(tmp_path, monkeypatch):
+    def _make(config=None, data_name="data"):
+        monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / data_name))
+        return IosShortcutsPlugin(
+            SimpleNamespace(), config if config is not None else make_config()
+        )
+
+    return _make
+
+
+def swap_email_channel(plugin, script=None):
+    fake = FakeChannel(script=script)
+    plugin.channels["email"] = fake
+    plugin.delivery._channels = plugin.channels
+    return fake
+
+
+async def bind_email(plugin, identity=IDENTITY, email="me@example.com"):
+    await plugin.binder.bind_verified(identity, "email", email)
+
+
+# ---------------- 初始化与指令 ----------------
+
+
+@pytest.mark.asyncio
+async def test_initialize_builds_components(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        assert p.disabled is False
+        assert "email" in p.channels
+        assert p.channels["email"].provider == "aliyun"
+        assert p.dispatcher is not None and p.delivery is not None
+        names = {r.name for r in p.registry.all()}
+        assert {"amap", "baidu", "qqmap"} <= names
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_configured_group_and_commands_registered():
+    from astrbot.core.star.star_handler import star_handlers_registry
+
+    handlers = [h.handler_name for h in star_handlers_registry]
+    for name in (
+        "sc_parse",
+        "sc_bind",
+        "sc_confirm",
+        "sc_test",
+        "sc_doctor",
+        "sc_contract",
+        "sc_config",
+        "sc_setup",
+        "sc_rule",
+        "on_any_message",
+        "ios_shortcuts_get_config",
+        "ios_shortcuts_set_config",
+        "ios_shortcuts_test_channel",
+        "ios_shortcuts_binding_status",
+        "ios_shortcuts_rule_scaffold",
+    ):
+        assert name in handlers, f"handler 未注册: {name}"
+
+
+@pytest.mark.asyncio
+async def test_sc_parse_command_preview(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        ev = FakeEvent("")
+        out = await collect(
+            p.sc_parse(
+                ev,
+                "https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96",
+            )
+        )
+        text = "\n".join(out)
+        assert "【解析结果】" in text
+        assert "shortcuts://run-shortcut?name=" in text
+        assert "30.247000,120.149000 [gcj02]" in text
+        # 只预览不发送
+        assert p.channels["email"].__class__.__name__ != "FakeChannel"
+
+        bad = await collect(p.sc_parse(ev, "完全无关的文字"))
+        assert any("未匹配或解析失败" in t for t in bad)
+
+        usage = await collect(p.sc_parse(ev, ""))
+        assert any("用法" in t for t in usage)
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_sc_contract_and_doctor(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        contract_text = "\n".join(await collect(p.sc_contract(FakeEvent(""))))
+        assert "shortcuts://run-shortcut" in contract_text
+        assert (
+            "iosamap://navi" in contract_text
+            and "baidumap://map/marker" in contract_text
+        )
+
+        doctor = "\n".join(await collect(p.sc_doctor(FakeEvent(""))))
+        assert "配置校验" in doctor and "通道状态" in doctor
+        assert "捷径名称：地图直达" in doctor
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_sc_config_admin_only_and_masking(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        non_admin = FakeEvent("", sender_id="user-1", admin=False)
+        out = await collect(p.sc_config(non_admin, "show"))
+        assert any("仅管理员" in t for t in out)
+
+        shown = "\n".join(await collect(p.sc_config(ADMIN, "show")))
+        assert "super-secret-value" not in shown
+        assert "***" in shown
+        assert "地图直达" in shown
+
+        got = "\n".join(
+            await collect(
+                p.sc_config(ADMIN, "get channels.mail_aliyun.access_key_secret")
+            )
+        )
+        assert '"***"' in got and "super-secret-value" not in got
+
+        unknown = "\n".join(await collect(p.sc_config(ADMIN, "get no.such.path")))
+        assert "未知配置项" in unknown
+
+        updated = "\n".join(
+            await collect(p.sc_config(ADMIN, "set shortcut.name 回家导航"))
+        )
+        assert "✅" in updated and p.cfg.get("shortcut.name") == "回家导航"
+
+        bad_val = "\n".join(
+            await collect(p.sc_config(ADMIN, "set channels.mail_provider gmail"))
+        )
+        assert "❌" in bad_val and p.cfg.get("channels.mail_provider") == "aliyun"
+
+        reset = "\n".join(await collect(p.sc_config(ADMIN, "unset shortcut.name")))
+        assert "地图直达" in reset and p.cfg.get("shortcut.name") == "地图直达"
+
+        usage = "\n".join(await collect(p.sc_config(ADMIN, "")))
+        assert "用法" in usage
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_sc_rule_management(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        listed = "\n".join(await collect(p.sc_rule(FakeEvent(""), "list")))
+        assert "amap" in listed and "baidu" in listed and "qqmap" in listed
+
+        denied = "\n".join(
+            await collect(p.sc_rule(FakeEvent("", sender_id="user-1"), "disable amap"))
+        )
+        assert "仅管理员" in denied
+
+        disabled = "\n".join(await collect(p.sc_rule(ADMIN, "disable amap")))
+        assert "已停用" in disabled
+        assert p.registry.get("amap").enabled is False
+        assert "amap" in p.cfg.get_list("advanced.disabled_rules", [])
+        assert (
+            p.registry.pick("https://uri.amap.com/marker?position=120.149,30.247")
+            is None
+        )
+
+        enabled = "\n".join(await collect(p.sc_rule(ADMIN, "enable amap")))
+        assert "已启用" in enabled and p.registry.get("amap").enabled is True
+
+        reloaded = "\n".join(await collect(p.sc_rule(ADMIN, "reload")))
+        assert "规则已重载" in reloaded
+
+        scaffold = "\n".join(await collect(p.sc_rule(ADMIN, "scaffold mymap")))
+        assert (
+            "@register_rule" in scaffold
+            and 'name = "mymap"' in scaffold
+            and "MymapRule" in scaffold
+        )
+
+        missing = "\n".join(await collect(p.sc_rule(ADMIN, "disable not_exist")))
+        assert "不存在" in missing
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_sc_bind_and_confirm_flow(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        fake = swap_email_channel(p)
+        ev = FakeEvent("", sender_id="u-bind")
+        out = "\n".join(await collect(p.sc_bind(ev, "me@example.com")))
+        assert "验证码已发送到 m***@example.com" in out
+        assert len(fake.calls) == 1
+        to, msg = fake.calls[0]
+        assert to == "me@example.com" and "验证码" in msg.subject
+        code = re.search(r"(\d{6})", msg.text).group(1)
+
+        wrong = FakeEvent("", sender_id="u-bind")
+        bad = "\n".join(
+            await collect(
+                p.sc_confirm(wrong, "000000" if code != "000000" else "111111")
+            )
+        )
+        assert "验证码不正确" in bad
+
+        ok = "\n".join(
+            await collect(p.sc_confirm(FakeEvent("", sender_id="u-bind"), code))
+        )
+        assert "绑定成功" in ok and "m***@example.com" in ok
+        binding = await p.binder.get_binding("testplat:u-bind")
+        assert binding is not None and binding.email == "me@example.com"
+
+        usage = "\n".join(await collect(p.sc_bind(FakeEvent(""), "")))
+        assert "用法" in usage
+        bad_fmt = "\n".join(await collect(p.sc_bind(FakeEvent(""), "not-valid")))
+        assert "格式无法识别" in bad_fmt
+        # 短信通道未启用时绑定手机号给出明确提示
+        phone = "\n".join(await collect(p.sc_bind(FakeEvent(""), "13800001111")))
+        assert "未启用短信通道" in phone
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_sc_test_command(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        unbound = "\n".join(await collect(p.sc_test(FakeEvent("", sender_id="u-none"))))
+        assert "/sc bind" in unbound
+
+        await bind_email(p)
+        fake = swap_email_channel(p)
+        ok = "\n".join(await collect(p.sc_test(FakeEvent("", sender_id="user-1"))))
+        assert "测试消息已通过" in ok and "m***@example.com" in ok
+        assert len(fake.calls) == 1 and "通道测试" in fake.calls[0][1].subject
+    finally:
+        await p.terminate()
+
+
+# ---------------- 自动监听与端到端 ----------------
+
+
+@pytest.mark.asyncio
+async def test_e2e_amap_nav_message_to_email(make_plugin):
+    """端到端：模拟一条高德导航分享消息，断言 URL 正确且完成投递。"""
+    p = make_plugin()
+    await p.initialize()
+    try:
+        await bind_email(p)
+        fake = swap_email_channel(p)
+        ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
+        out = await collect(p.on_any_message(ev))
+        assert len(out) == 1
+        assert "已发送到 m***@example.com" in out[0]
+        assert "me@example.com" not in out[0]
+        assert ev.stopped is True
+        to, msg = fake.calls[0]
+        assert to == "me@example.com"
+        parsed = parse_shortcut_url(msg.url)
+        assert parsed["name"] == "地图直达"
+        assert parsed["intent"].type == "nav"
+        assert parsed["intent"].app == "amap"
+        assert parsed["intent"].name == "灵隐寺"
+        assert parsed["intent"].to.lat == pytest.approx(30.247) and parsed[
+            "intent"
+        ].to.lng == pytest.approx(120.149)
+        assert parsed["intent"].to.sys == "gcj02"
+        assert parsed["intent"].mode == "car"
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_listener_ignores_commands_and_unrelated_and_group(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        await bind_email(p)
+        fake = swap_email_channel(p)
+        # 指令消息（原始文本以 / 开头）必须跳过，不能把 "/sc parse 高德地图" 当地图分享
+        cmd_ev = FakeEvent(
+            "sc parse 高德地图 导航 西湖", raw="/sc parse 高德地图 导航 西湖"
+        )
+        assert await collect(p.on_any_message(cmd_ev)) == []
+        assert cmd_ev.stopped is False
+        # 普通聊天静默
+        assert await collect(p.on_any_message(FakeEvent("中午吃什么"))) == []
+        # 群聊默认不响应
+        group_ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247", private=False)
+        assert await collect(p.on_any_message(group_ev)) == []
+        assert fake.calls == []
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_listener_missing_sdk_gives_hint_not_crash(make_plugin, monkeypatch):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        await bind_email(p)
+        for name in (
+            "alibabacloud_dm20151123.client",
+            "alibabacloud_dm20151123.models",
+            "alibabacloud_tea_openapi.models",
+        ):
+            monkeypatch.setitem(sys.modules, name, None)
+        ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
+        out = await collect(p.on_any_message(ev))
+        text = "\n".join(out)
+        assert "解析成功但发送失败" in text
+        assert "pip install alibabacloud-dm20151123" in text
+        assert ev.stopped is True
+        # 插件仍存活，未崩溃
+        assert p.dispatcher is not None
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_disabled_state_on_bad_config_still_loads_and_parses(make_plugin):
+    bad = make_config(channels__mail_aliyun__account_name="")
+    p = make_plugin(bad)
+    await p.initialize()
+    try:
+        assert p.disabled is True
+        assert p.issues
+        ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
+        out = "\n".join(await collect(p.on_any_message(ev)))
+        assert "禁用状态" in out and ev.stopped is True
+        # /sc parse 仍可用（优雅降级）
+        preview = "\n".join(
+            await collect(
+                p.sc_parse(FakeEvent(""), "高德地图 导航到灵隐寺 120.149,30.247")
+            )
+        )
+        assert "shortcuts://run-shortcut" in preview
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_initialize_exception_is_isolated(make_plugin, monkeypatch):
+    import astrbot_plugin_ios_shortcuts.main as main_mod
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("channels broken")
+
+    monkeypatch.setattr(main_mod, "build_channels", boom)
+    p = make_plugin()
+    await p.initialize()  # 不得抛出异常
+    try:
+        assert p.disabled is True
+        assert p.channels == {}
+    finally:
+        await p.terminate()
+
+
+# ---------------- /sc setup 向导 ----------------
+
+
+@pytest.mark.asyncio
+async def test_setup_wizard_smtp_flow(make_plugin):
+    p = make_plugin(make_config(channels__mail_provider="none"))
+    await p.initialize()
+    try:
+        admin_ev = lambda text: FakeEvent(text, sender_id="admin-1")
+        started = "\n".join(await collect(p.sc_setup(admin_ev(""))))
+        assert "配置向导" in started and "选择邮件通道" in started
+
+        async def reply(text: str) -> str:
+            ev = admin_ev(text)
+            out = await collect(p.on_any_message(ev))
+            assert ev.stopped is True
+            return "\n".join(out)
+
+        assert "SMTP 服务器地址" in await reply("3")
+        assert "SMTP 端口" in await reply("smtp.example.com")
+        assert "加密方式" in await reply("587")
+        assert "SMTP 用户名" in await reply("starttls")
+        assert "SMTP 密码" in await reply("-")
+        assert "发件人邮箱地址" in await reply("-")
+        step = await reply("bot@example.com")
+        assert "凭证已保存" in step and "测试邮件" in step
+        assert "要绑定的收件邮箱" in await reply("n")
+        assert "自动触发" in await reply("跳过")
+        done = await reply("n")
+        assert "配置向导完成" in done
+
+        assert p.cfg.get("channels.mail_provider") == "smtp"
+        assert p.cfg.get("channels.smtp.host") == "smtp.example.com"
+        assert p.cfg.get("channels.smtp.port") == 587
+        assert p.cfg.get("channels.smtp.security") == "starttls"
+        assert p.cfg.get("channels.smtp.from_addr") == "bot@example.com"
+        assert p.cfg.get("security.auto_trigger") is False
+        assert p.channels["email"].provider == "smtp"
+        assert p.wizard.has_session("testplat:admin-1") is False
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
+async def test_setup_wizard_cancel_and_invalid_input(make_plugin):
+    p = make_plugin()
+    await p.initialize()
+    try:
+        ev = FakeEvent("", sender_id="admin-1")
+        await collect(p.sc_setup(ev))
+        assert p.wizard.has_session("testplat:admin-1")
+        bad = "\n".join(
+            await collect(p.on_any_message(FakeEvent("abc", sender_id="admin-1")))
+        )
+        assert "请回复数字" in bad
+        cancelled = "\n".join(
+            await collect(p.on_any_message(FakeEvent("取消", sender_id="admin-1")))
+        )
+        assert "已取消" in cancelled
+        assert p.wizard.has_session("testplat:admin-1") is False
+        # 非管理员无法启动
+        denied = "\n".join(await collect(p.sc_setup(FakeEvent("", sender_id="user-1"))))
+        assert "仅管理员" in denied
+    finally:
+        await p.terminate()
