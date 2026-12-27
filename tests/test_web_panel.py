@@ -181,7 +181,7 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
                 "updates": {
                     "security.daily_limit": 50,
                     "security.auto_trigger": False,
-                    "channels.sms_provider": "none",
+                    "shortcut.default_mode": "walk",
                 }
             },
         )
@@ -189,10 +189,11 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
         assert set(data["updated"]) == {
             "security.daily_limit",
             "security.auto_trigger",
-            "channels.sms_provider",
+            "shortcut.default_mode",
         }
         assert plugin.cfg.get("security.daily_limit") == 50
         assert plugin.cfg.get("security.auto_trigger") is False
+        assert plugin.cfg.get("shortcut.default_mode") == "walk"
 
         # 未知路径 / 非法值 / 缺少参数
         assert (await apply_config_updates(plugin, {"path": "no.such", "value": 1}))[
@@ -328,9 +329,10 @@ async def test_send_test_endpoint(monkeypatch, tmp_path):
         assert (await send_test(plugin, {"kind": "email", "target": "bad"}, "admin"))[
             0
         ] is False
-        assert (await send_test(plugin, {"kind": "sms", "target": "123"}, "admin"))[
-            0
-        ] is False
+        ok_sms, msg_sms, _ = await send_test(
+            plugin, {"kind": "sms", "target": "123"}, "admin"
+        )
+        assert ok_sms is False and "仅支持 email" in msg_sms
 
         # 换入假通道后发送邮件测试
         fake = FakeChannel()

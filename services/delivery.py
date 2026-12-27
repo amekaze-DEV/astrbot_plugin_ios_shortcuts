@@ -351,7 +351,7 @@ class DeliveryService:
             if ch is None:
                 continue
             to = contact.target(kind)
-            if kind in ("email", "sms") and not to:
+            if kind == "email" and not to:
                 continue
             targets.append((kind, ch, to or ""))
         if not targets:

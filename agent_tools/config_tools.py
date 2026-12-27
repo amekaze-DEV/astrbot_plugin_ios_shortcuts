@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.redact import mask_email, mask_phone, redact_text
+from ..core.redact import mask_email, redact_text
 from ..services.binder import Binding
 from ..services.config_manager import ConfigManager
 
@@ -80,16 +80,10 @@ def binding_status_text(identity: str, binding: Binding | None) -> str:
         if (binding.email and binding.email_verified)
         else "未绑定"
     )
-    phone = (
-        mask_phone(binding.phone)
-        if (binding.phone and binding.phone_verified)
-        else "未绑定"
-    )
     prefs = json.dumps(binding.preferences or {}, ensure_ascii=False)
     return (
         f"用户 {identity} 的绑定状态：\n"
         f"- 邮箱：{email}\n"
-        f"- 手机：{phone}\n"
         f"- 捷径名覆盖：{binding.shortcut_name or '（使用全局 shortcut.name）'}\n"
         f"- 偏好：{prefs}"
     )

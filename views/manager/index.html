@@ -83,8 +83,7 @@
   textarea { resize: vertical; min-height: 76px; }
   textarea.url { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; min-height: 62px; }
   .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  @media (max-width: 640px) { .row, .row3 { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
   .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
   .field label { font-size: 12px; color: var(--muted); }
   .check { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 6px 0; }
@@ -182,7 +181,7 @@
           </select>
         </div>
       </div>
-      <div class="row3">
+      <div class="row">
         <div class="field">
           <label for="q-app">默认地图 App</label>
           <select id="q-app">
@@ -200,15 +199,6 @@
             <option value="agently">QQ Agent 邮箱（agently-cli）</option>
             <option value="smtp">通用 SMTP</option>
             <option value="none">不使用</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="q-sms">短信服务商（仅提醒，不能带链接）</label>
-          <select id="q-sms">
-            <option value="none">不使用</option>
-            <option value="aliyun">阿里云短信</option>
-            <option value="tencent">腾讯云短信</option>
-            <option value="baidu">百度智能云短信</option>
           </select>
         </div>
       </div>
@@ -245,9 +235,8 @@
         <div class="inline">
           <select id="t-kind" style="width: 108px; flex: 0 0 auto">
             <option value="email">邮件</option>
-            <option value="sms">短信</option>
           </select>
-          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱或手机号" />
+          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱" />
           <button id="btn-test" class="btn" type="button">发送测试</button>
         </div>
         <p id="test-result" class="muted" style="margin-top: 8px"></p>
@@ -331,7 +320,7 @@
     el.className = "pill " + cls;
   }
 
-  var KIND_LABEL = { email: "邮件", sms: "短信" };
+  var KIND_LABEL = { email: "邮件" };
   var BREAKER_LABEL = { closed: "正常", open: "熔断中", half_open: "半开试探" };
 
   function fillQuick(cfg, p) {
@@ -344,7 +333,6 @@
     set("q-mode", p.default_mode || sc.default_mode || "car");
     set("q-app", p.default_app || sc.default_app || "auto");
     set("q-mail", ch.mail_provider || "aliyun");
-    set("q-sms", ch.sms_provider || "none");
     set("q-daily", sec.daily_limit);
     set("q-cooldown", sec.cooldown_seconds);
     check("q-auto", sec.auto_trigger);
@@ -480,8 +468,7 @@
         "security.group_enabled": $("q-group").checked,
         "security.daily_limit": Number($("q-daily").value || 0),
         "security.cooldown_seconds": Number($("q-cooldown").value || 0),
-        "channels.mail_provider": $("q-mail").value,
-        "channels.sms_provider": $("q-sms").value
+        "channels.mail_provider": $("q-mail").value
       };
       var res = await bridge.apiPost("config", { updates: updates });
       var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
@@ -608,9 +595,6 @@
     });
     $("btn-test").addEventListener("click", sendTest);
     $("btn-rule-reload").addEventListener("click", function () { ruleAction("reload", null); });
-    $("t-kind").addEventListener("change", function () {
-      $("t-target").placeholder = this.value === "sms" ? "11 位手机号" : "测试收件邮箱";
-    });
   }
 
   async function boot() {

@@ -1,6 +1,6 @@
 name: astrbot_plugin_ios_shortcuts
 display_name: iOS 快捷指令 URL 拼接器
-desc: 解析高德/百度/腾讯地图分享（链接或文本），生成 iOS 快捷指令执行 URL，并发送到用户绑定的邮箱/手机
+desc: 解析高德/百度/腾讯地图分享（链接或文本），生成 iOS 快捷指令执行 URL，并发送到用户绑定的邮箱
 version: "0.1.0"
 author: amekaze
 category: productivity

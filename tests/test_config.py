@@ -69,21 +69,15 @@ def test_agently_provider_validation():
     assert any(i.path == "channels.mail_agently.timeout_seconds" for i in errors)
 
 
-def test_smtp_and_sms_validation():
+def test_smtp_validation():
     cfg = make_config(
         channels__mail_provider="smtp",
         channels__smtp__host="",
-        channels__sms_provider="aliyun",
-        channels__sms_common__sign_name="",
-        channels__sms_common__template_id="",
     )
     errors = [i for i in ConfigManager(cfg).validate() if i.level == "error"]
     paths = {i.path for i in errors}
     assert "channels.smtp.host" in paths
     assert "channels.smtp.from_addr" in paths
-    assert "channels.sms_common.sign_name" in paths
-    assert "channels.sms_common.template_id" in paths
-    assert "channels.sms_aliyun.access_key_id" in paths
 
 
 def test_invalid_options_and_numbers():
@@ -107,16 +101,15 @@ def test_invalid_options_and_numbers():
     } <= paths
 
 
-def test_sms_enabled_warns_url_limitation():
-    cfg = make_config(
-        channels__sms_provider="tencent",
-        channels__enabled=["sms"],
-        channels__sms_common__sign_name="地图直达",
-        channels__sms_common__template_id="123456",
-        channels__sms_tencent__sdk_app_id="2400000000",
-    )
-    warns = [i for i in ConfigManager(cfg).validate() if i.level == "warning"]
-    assert any("不允许" in i.message and "链接" in i.message for i in warns)
+def test_sms_channel_removed():
+    # 短信链路已移除：sms 配置项不再存在，channels.enabled 也不接受 sms
+    mgr = ConfigManager(make_config())
+    assert not mgr.is_known_path("channels.sms_provider")
+    assert not mgr.is_known_path("channels.sms_common.sign_name")
+    assert not mgr.is_known_path("channels.sms_aliyun.access_key_id")
+    cfg = make_config(channels__enabled=["sms"])
+    errors = [i for i in ConfigManager(cfg).validate() if i.level == "error"]
+    assert any(i.path == "channels.enabled" for i in errors)
 
 
 def test_declarative_rules_validation():
@@ -185,7 +178,7 @@ def test_set_get_unset_and_coercion():
     assert mgr.set("security.daily_limit", "50") == 50
     assert mgr.set("advanced.http_timeout_seconds", "6.5") == 6.5
     assert mgr.set("security.auto_trigger", "false") is False
-    assert mgr.set("channels.enabled", "email,sms") == ["email", "sms"]
+    assert mgr.set("channels.enabled", "email") == ["email"]
     assert mgr.set("channels.enabled", '["email"]') == ["email"]
 
     with pytest.raises(ValueError):

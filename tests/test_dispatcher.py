@@ -81,11 +81,9 @@ class Rig:
             self.registry, self.resolver, self.binder, self.delivery, self.cfg
         )
 
-    async def bind(self, email="me@example.com", phone=None):
+    async def bind(self, email="me@example.com"):
         await self.binder.load()
         await self.binder.bind_verified(IDENTITY, "email", email)
-        if phone:
-            await self.binder.bind_verified(IDENTITY, "phone", phone)
 
 
 @pytest.mark.asyncio
@@ -278,7 +276,7 @@ async def test_send_verification_code_goes_to_target_address(tmp_path):
     rig = Rig(tmp_path)
     await rig.binder.load()
     res = await rig.dispatcher.send_verification_code(
-        IDENTITY, "email", "new@example.com", "654321"
+        IDENTITY, "new@example.com", "654321"
     )
     assert res.ok is True
     assert len(rig.channel.calls) == 1
@@ -294,7 +292,7 @@ async def test_send_verification_code_goes_to_target_address(tmp_path):
 async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
     rig = Rig(tmp_path)
     await rig.bind()
-    res = await rig.dispatcher.send_test_message(IDENTITY, "email")
+    res = await rig.dispatcher.send_test_message(IDENTITY)
     assert res.ok is True
     to, message = rig.channel.calls[0]
     assert to == "me@example.com"
@@ -306,7 +304,7 @@ async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
     # 未绑定且未指定 target → 无可用通道
     rig2 = Rig(tmp_path / "2")
     await rig2.binder.load()
-    res2 = await rig2.dispatcher.send_test_message("testplat:nobody", "email")
+    res2 = await rig2.dispatcher.send_test_message("testplat:nobody")
     assert res2.ok is False and res2.error_kind == "config"
 
 

@@ -30,7 +30,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
         "channels": {
             "enabled": ["email"],
             "mail_provider": "aliyun",
-            "sms_provider": "none",
             "smtp": {
                 "host": "",
                 "port": 465,
@@ -60,30 +59,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "mail_agently": {
                 "cli_path": "agently-cli",
                 "timeout_seconds": 25,
-            },
-            "sms_common": {
-                "sign_name": "",
-                "template_id": "",
-                "template_params": "app,type,name",
-                "name_max_len": 20,
-            },
-            "sms_aliyun": {
-                "access_key_id": "",
-                "access_key_secret": "",
-                "region": "cn-hangzhou",
-                "endpoint": "dysmsapi.aliyuncs.com",
-            },
-            "sms_tencent": {
-                "secret_id": "",
-                "secret_key": "",
-                "sdk_app_id": "",
-                "region": "ap-guangzhou",
-            },
-            "sms_baidu": {
-                "access_key_id": "",
-                "secret_access_key": "",
-                "signature_id": "",
-                "endpoint": "https://smsv3.bj.baidubce.com",
             },
         },
         "security": {

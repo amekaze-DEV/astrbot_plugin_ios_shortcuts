@@ -26,7 +26,7 @@ from .agent_tools import config_tools
 from .channels import build_channels
 from .core import contract
 from .core.intent import APP_LABELS, MODE_LABELS, TYPE_LABELS
-from .core.redact import mask_email, mask_phone, redact_text
+from .core.redact import mask_email, redact_text
 from .rules import ShortLinkResolver, build_default_registry
 from .services import (
     Binder,
@@ -40,9 +40,7 @@ from .services import (
     RateLimiter,
     SetupWizard,
     build_doctor_report,
-    detect_channel,
     normalize_email,
-    normalize_phone,
 )
 
 
@@ -245,7 +243,7 @@ class IosShortcutsPlugin(Star):
                 pass
 
         enabled = self.cfg.get_list("channels.enabled", ["email"])
-        order = [k for k in enabled if k in ("email", "sms")]
+        order = [k for k in enabled if k == "email"]
         limiter = RateLimiter(
             daily_limit=self.cfg.get_int("security.daily_limit", 200),
             user_daily_limit=self.cfg.get_int("security.user_daily_limit", 30),
@@ -347,45 +345,34 @@ class IosShortcutsPlugin(Star):
 
     @sc.command("bind")
     async def sc_bind(self, event: AstrMessageEvent, target: GreedyStr):
-        """绑定手机号/邮箱：/sc bind <邮箱或手机号>，随后用 /sc confirm <验证码> 确认"""
+        """绑定收件邮箱：/sc bind <邮箱>，随后用 /sc confirm <验证码> 确认"""
         raw = (target or "").strip()
         if not raw:
             yield event.plain_result(
-                "用法：/sc bind 你的邮箱或手机号\n例如：/sc bind name@example.com 或 /sc bind 13800001111"
+                "用法：/sc bind 你的邮箱\n例如：/sc bind name@example.com"
             )
             return
-        channel = detect_channel(raw)
-        if channel is None:
+        normalized = normalize_email(raw)
+        if not normalized:
             yield event.plain_result(
-                "格式无法识别：请发送合法的邮箱（name@example.com）或 11 位中国大陆手机号（13800001111）。"
-            )
-            return
-        if channel == "phone" and "sms" not in self.channels:
-            yield event.plain_result(
-                "当前未启用短信通道，无法向手机号发送验证码；请改用邮箱绑定：/sc bind 你的邮箱。\n"
-                "（管理员如需启用短信：/sc config set channels.sms_provider <aliyun|tencent|baidu>）"
+                "邮箱格式不正确：请发送合法的邮箱（name@example.com）。"
             )
             return
         identity = self._identity(event)
         try:
-            code = await self.binder.request_code(identity, channel, raw)
+            code = await self.binder.request_code(identity, "email", raw)
         except BindError as exc:
             yield event.plain_result(f"❌ {exc}")
             return
-        normalized = (
-            normalize_email(raw) if channel == "email" else normalize_phone(raw)
-        )
         result = await self.dispatcher.send_verification_code(
-            identity, channel, normalized or raw, code
+            identity, normalized, code
         )
         if not result.ok:
             yield event.plain_result(
                 f"❌ 验证码发送失败：{redact_text(result.error or '未知错误')}"
             )
             return
-        masked = (
-            mask_email(normalized) if channel == "email" else mask_phone(normalized)
-        )
+        masked = mask_email(normalized)
         ttl_min = max(1, self.cfg.get_int("security.bind_code_ttl_seconds", 600) // 60)
         yield event.plain_result(
             f"✅ 验证码已发送到 {masked}（{ttl_min} 分钟内有效，最多尝试 {self.binder.max_attempts} 次）。\n"
@@ -403,11 +390,11 @@ class IosShortcutsPlugin(Star):
             return
         identity = self._identity(event)
         try:
-            channel, value = await self.binder.confirm_code(identity, c)
+            _channel, value = await self.binder.confirm_code(identity, c)
         except BindError as exc:
             yield event.plain_result(f"❌ {exc}")
             return
-        masked = mask_email(value) if channel == "email" else mask_phone(value)
+        masked = mask_email(value)
         yield event.plain_result(
             f"✅ 绑定成功：{masked}。现在可以把高德/百度/腾讯地图分享发给我了。"
         )
@@ -469,32 +456,21 @@ class IosShortcutsPlugin(Star):
 
     @sc.command("test")
     async def sc_test(self, event: AstrMessageEvent):
-        """向自己绑定的地址发送一条测试消息（示例快捷指令链接）"""
+        """向自己绑定的邮箱发送一条测试消息（示例快捷指令链接）"""
         identity = self._identity(event)
         binding = await self.binder.get_binding(identity)
         if binding is None or not binding.is_bound:
-            yield event.plain_result("您还未绑定收件地址，请先发送：/sc bind 你的邮箱")
+            yield event.plain_result("您还未绑定收件邮箱，请先发送：/sc bind 你的邮箱")
             return
-        if not self.channels:
+        if "email" not in self.channels:
             yield event.plain_result(
-                "当前没有可用通道，请管理员运行 /sc setup 或 /sc doctor 检查。"
+                "当前没有可用邮件通道，请管理员运行 /sc setup 或 /sc doctor 检查。"
             )
             return
-        order = [
-            k
-            for k in self.cfg.get_list("channels.enabled", ["email"])
-            if k in self.channels
-        ]
-        kind = next((k for k in order if binding.to_contact().target(k)), None)
-        if kind is None:
-            yield event.plain_result(
-                "没有与您已绑定地址匹配的可用通道，请检查绑定或通道配置。"
-            )
-            return
-        result = await self.dispatcher.send_test_message(identity, kind)
+        result = await self.dispatcher.send_test_message(identity)
         if result.ok:
             yield event.plain_result(
-                f"✅ 测试消息已通过 {result.provider} 发送到 {binding.to_contact().describe(kind)}，请查收（若未收到请检查垃圾箱或 SPF/DKIM 配置）。"
+                f"✅ 测试消息已通过 {result.provider} 发送到 {binding.to_contact().describe('email')}，请查收（若未收到请检查垃圾箱或 SPF/DKIM 配置）。"
             )
         else:
             yield event.plain_result(
@@ -506,7 +482,7 @@ class IosShortcutsPlugin(Star):
         """自检：配置、通道连通性、捷径名、规则与绑定情况"""
         report = await build_doctor_report(self, self._identity(event))
         if self._alerts:
-            report += "\n9) 最近告警：\n" + "\n".join(
+            report += "\n8) 最近告警：\n" + "\n".join(
                 f"   - {time.strftime('%m-%d %H:%M:%S', time.localtime(ts))} {msg}"
                 for ts, msg in self._alerts[-3:]
             )
@@ -803,25 +779,16 @@ class IosShortcutsPlugin(Star):
         return f"{msg}{tail}"
 
     @filter.llm_tool(name="ios_shortcuts_test_channel")
-    async def ios_shortcuts_test_channel(
-        self, event: AstrMessageEvent, kind: str = "email"
-    ) -> str:
-        """向管理员自己绑定的地址发送一条测试消息，用于验证通道配置是否可用（仅管理员）。
-
-        Args:
-            kind(string): 通道类型：email（默认）/ sms
-        """
+    async def ios_shortcuts_test_channel(self, event: AstrMessageEvent) -> str:
+        """向管理员自己绑定的邮箱发送一条测试消息，用于验证邮件通道配置是否可用（仅管理员）。"""
         if not self._is_admin(event):
             return "⛔ 仅管理员可以测试通道。"
-        k = (kind or "email").strip().lower()
-        if k not in ("email", "sms"):
-            return "kind 仅支持 email / sms"
-        if k not in self.channels:
-            return f"通道 {k} 未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_provider 等。"
+        if "email" not in self.channels:
+            return f"邮件通道未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_provider 等。"
         identity = self._identity(event)
-        result = await self.dispatcher.send_test_message(identity, k)
+        result = await self.dispatcher.send_test_message(identity)
         binding = await self.binder.get_binding(identity)
-        target = binding.to_contact().describe(k) if binding else "未绑定"
+        target = binding.to_contact().describe("email") if binding else "未绑定"
         if result.ok:
             return f"✅ 测试消息已通过 {result.provider} 发送到 {target}（耗时 {result.latency_ms}ms）。"
         return f"❌ 测试发送失败：{redact_text(result.error or '未知错误')}"
@@ -830,7 +797,7 @@ class IosShortcutsPlugin(Star):
     async def ios_shortcuts_binding_status(
         self, event: AstrMessageEvent, target_user: str = ""
     ) -> str:
-        """查询用户的地图快捷指令收件绑定状态（邮箱/手机号脱敏显示）。
+        """查询用户的地图快捷指令收件绑定状态（邮箱脱敏显示）。
 
         Args:
             target_user(string): 目标用户标识（格式 platform_id:sender_id）；留空查询自己；查询他人需要管理员权限

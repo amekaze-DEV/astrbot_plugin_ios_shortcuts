@@ -1,4 +1,4 @@
-"""channels 包：通道接口、邮件/短信通道实现与工厂函数。"""
+"""channels 包：通道接口、邮件通道实现与工厂函数。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from .base import (
     SendResult,
     classify_exception,
     classify_message,
-    contains_url,
     dig_config,
     lazy_import,
     register_channel,
@@ -25,20 +24,13 @@ from .base import (
 from .mail_agently import MailAgentlyChannel
 from .mail_aliyun import MailAliyunChannel
 from .mail_tencent import MailTencentChannel
-from .sms_aliyun import SmsAliyunChannel
-from .sms_baidu import SmsBaiduChannel
-from .sms_common import SmsChannelBase
-from .sms_tencent import SmsTencentChannel
 from .smtp import SmtpChannel
 
 _DISCOVERED = False
 
 # kind → 配置里选择服务商的字段名 / 默认值
-_PROVIDER_FIELD = {
-    "email": "mail_provider",
-    "sms": "sms_provider",
-}
-_PROVIDER_DEFAULT = {"email": "aliyun", "sms": "none"}
+_PROVIDER_FIELD = {"email": "mail_provider"}
+_PROVIDER_DEFAULT = {"email": "aliyun"}
 
 
 def _discover_channel_modules() -> None:
@@ -55,10 +47,10 @@ def _discover_channel_modules() -> None:
 
 
 def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
-    """按配置构建当前启用的通道实例（按 kind 索引：email / sms）。
+    """按配置构建当前启用的通道实例（按 kind 索引：email）。
 
     新增通道：继承 Channel 并用 ``@register_channel(kind, provider)`` 登记构造器即可，
-    本函数依据 channels.mail_provider / channels.sms_provider 等 ``<kind>_provider`` 字段自动选择；
+    本函数依据 channels.mail_provider 等 ``<kind>_provider`` 字段自动选择；
     构造器返回 None 表示该配置下未启用。
     """
     _discover_channel_modules()
@@ -86,15 +78,10 @@ __all__ = [
     "MailTencentChannel",
     "Message",
     "SendResult",
-    "SmsAliyunChannel",
-    "SmsBaiduChannel",
-    "SmsChannelBase",
-    "SmsTencentChannel",
     "SmtpChannel",
     "build_channels",
     "classify_exception",
     "classify_message",
-    "contains_url",
     "dig_config",
     "lazy_import",
     "register_channel",

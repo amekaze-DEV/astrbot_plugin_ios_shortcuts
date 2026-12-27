@@ -15,12 +15,8 @@ from astrbot_plugin_ios_shortcuts.channels import (
     MailAliyunChannel,
     MailTencentChannel,
     Message,
-    SmsAliyunChannel,
-    SmsBaiduChannel,
-    SmsTencentChannel,
     SmtpChannel,
     classify_message,
-    contains_url,
     lazy_import,
     render_email_html,
 )
@@ -49,18 +45,7 @@ def _mod(monkeypatch, name: str, **attrs):
     return mod
 
 
-# ---------------- URL 合规检查 / 错误分类 ----------------
-
-
-def test_contains_url():
-    assert contains_url("https://example.com/x")
-    assert contains_url("shortcuts://run-shortcut?name=x")
-    assert contains_url("www.example.com")
-    assert contains_url("点我 example.com/path 看看")
-    assert not contains_url("西湖风景名胜区")
-    assert not contains_url("高德地图 导航 3.5公里")
-    assert not contains_url("")
-    assert not contains_url(None)
+# ---------------- 错误分类 ----------------
 
 
 @pytest.mark.parametrize(
@@ -114,309 +99,6 @@ def test_lazy_import_missing_has_install_hint():
     msg = str(exc.value)
     assert "pip install definitely-missing-pkg-xyz" in msg
     assert exc.value.kind == "config"
-
-
-# ---------------- 阿里云短信 ----------------
-
-
-class _FakeReq:
-    def __init__(self, **kwargs):
-        self.__dict__.update(kwargs)
-
-
-def _install_aliyun_sms(monkeypatch, calls, code="OK", message="OK"):
-    class FakeClient:
-        def __init__(self, config):
-            self.config = config
-
-        def send_sms(self, req):
-            calls.append(req)
-            return SimpleNamespace(
-                body=SimpleNamespace(
-                    code=code, message=message, biz_id="BIZ-1", request_id="REQ-1"
-                )
-            )
-
-    _mod(monkeypatch, "alibabacloud_dysmsapi20170525.client", Client=FakeClient)
-    _mod(monkeypatch, "alibabacloud_dysmsapi20170525.models", SendSmsRequest=_FakeReq)
-    _mod(
-        monkeypatch,
-        "alibabacloud_tea_openapi.models",
-        Config=lambda **kw: SimpleNamespace(**kw),
-    )
-
-
-@pytest.mark.asyncio
-async def test_sms_aliyun_success_and_template_params(monkeypatch):
-    calls = []
-    _install_aliyun_sms(monkeypatch, calls)
-    channel = SmsAliyunChannel(
-        {"access_key_id": "AK", "access_key_secret": "SK"},
-        {
-            "sign_name": "地图直达",
-            "template_id": "SMS_123",
-            "template_params": "app,type,name",
-            "name_max_len": 10,
-        },
-    )
-    ok, _ = await channel.health_check()
-    assert ok
-
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is True
-    assert res.provider_msg_id == "BIZ-1"
-    req = calls[0]
-    assert req.phone_numbers == "13800001111"
-    assert req.sign_name == "地图直达" and req.template_code == "SMS_123"
-    assert req.out_id == "dedup-key-001"
-    params = json.loads(req.template_param)
-    assert params == {"app": "高德地图", "type": "导航", "name": "西湖风景名胜区"}
-    # 模板变量里绝不能出现 URL
-    assert all(not contains_url(v) for v in params.values())
-    assert channel.supports_url is False
-
-
-@pytest.mark.asyncio
-async def test_sms_aliyun_error_classification(monkeypatch):
-    cases = [
-        ("isv.BUSINESS_LIMIT_CONTROL", "触发分钟级流控", "quota", True),
-        ("isv.AMOUNT_NOT_ENOUGH", "余额不足", "quota", False),
-        ("isv.SMS_TEMPLATE_ILLEGAL", "模板未审核", "template", False),
-        ("InvalidAccessKeyId.NotFound", "bad ak", "auth", False),
-    ]
-    channel = SmsAliyunChannel(
-        {"access_key_id": "AK", "access_key_secret": "SK"},
-        {"sign_name": "地图直达", "template_id": "SMS_123"},
-    )
-    for code, message, kind, retryable in cases:
-        calls = []
-        _install_aliyun_sms(monkeypatch, calls, code=code, message=message)
-        res = await channel.send("13800001111", make_msg())
-        assert res.ok is False
-        assert res.error_kind == kind
-        assert res.retryable is retryable
-
-
-@pytest.mark.asyncio
-async def test_sms_url_in_template_variables_is_blocked():
-    # 用户把 url 配进模板变量：渲染前必须拦截并提示改用邮件通道
-    channel = SmsAliyunChannel(
-        {"access_key_id": "AK", "access_key_secret": "SK"},
-        {
-            "sign_name": "地图直达",
-            "template_id": "SMS_123",
-            "template_params": "type,url",
-        },
-    )
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is False
-    assert res.error_kind == "template"
-    assert res.retryable is False
-    assert "不允许链接" in res.error and "邮件" in res.error
-
-    tn = SmsTencentChannel(
-        {"secret_id": "S", "secret_key": "K", "sdk_app_id": "2400"},
-        {"sign_name": "地图直达", "template_id": "T1", "template_params": "name,link"},
-    )
-    res_tn = await tn.send("13800001111", make_msg(url="https://a.com/x"))
-    assert res_tn.ok is False and res_tn.error_kind == "template"
-
-    bd = SmsBaiduChannel(
-        {"access_key_id": "AK", "secret_access_key": "SK", "signature_id": "SIG"},
-        {"sign_name": "地图直达", "template_id": "T1", "template_params": "name,url"},
-    )
-    res_bd = await bd.send("13800001111", make_msg())
-    assert res_bd.ok is False and res_bd.error_kind == "template"
-
-
-@pytest.mark.asyncio
-async def test_sms_missing_sdk_gives_install_hint(monkeypatch):
-    for name in (
-        "alibabacloud_dysmsapi20170525.client",
-        "alibabacloud_dysmsapi20170525.models",
-        "alibabacloud_tea_openapi.models",
-    ):
-        monkeypatch.setitem(sys.modules, name, None)
-    channel = SmsAliyunChannel(
-        {"access_key_id": "AK", "access_key_secret": "SK"},
-        {"sign_name": "地图直达", "template_id": "SMS_123"},
-    )
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is False
-    assert res.error_kind == "config"
-    assert "pip install alibabacloud-dysmsapi20170525" in res.error
-
-
-@pytest.mark.asyncio
-async def test_sms_missing_common_config():
-    channel = SmsAliyunChannel({"access_key_id": "AK", "access_key_secret": "SK"}, {})
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is False and res.error_kind == "config"
-    assert "channels.sms_common.sign_name" in res.error
-
-
-# ---------------- 腾讯云短信 ----------------
-
-
-def _install_tencent_sms(monkeypatch, calls, code="Ok", message="send success"):
-    class FakeReq:
-        pass
-
-    class FakeClient:
-        def __init__(self, cred, region):
-            self.cred = cred
-            self.region = region
-
-        def SendSms(self, req):
-            calls.append(req)
-            return SimpleNamespace(
-                SendStatusSet=[
-                    SimpleNamespace(Code=code, Message=message, SerialNo="SER-1")
-                ],
-                RequestId="REQ-1",
-            )
-
-    _mod(
-        monkeypatch,
-        "tencentcloud.common.credential",
-        Credential=lambda sid, skey: SimpleNamespace(sid=sid, skey=skey),
-    )
-    _mod(monkeypatch, "tencentcloud.sms.v20210111.sms_client", SmsClient=FakeClient)
-    _mod(monkeypatch, "tencentcloud.sms.v20210111.models", SendSmsRequest=FakeReq)
-
-
-@pytest.mark.asyncio
-async def test_sms_tencent_success(monkeypatch):
-    calls = []
-    _install_tencent_sms(monkeypatch, calls)
-    channel = SmsTencentChannel(
-        {
-            "secret_id": "SID",
-            "secret_key": "SKEY",
-            "sdk_app_id": "2400006666",
-            "region": "ap-guangzhou",
-        },
-        {
-            "sign_name": "地图直达",
-            "template_id": "1110",
-            "template_params": "app,type,name",
-        },
-    )
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is True and res.provider_msg_id == "SER-1"
-    req = calls[0]
-    assert req.SmsSdkAppId == "2400006666"
-    assert req.PhoneNumberSet == ["+8613800001111"]
-    assert req.TemplateParamSet == ["高德地图", "导航", "西湖风景名胜区"]
-    assert req.SessionContext == "dedup-key-001"
-    assert req.TemplateId == "1110"
-
-
-@pytest.mark.asyncio
-async def test_sms_tencent_errors(monkeypatch):
-    channel = SmsTencentChannel(
-        {"secret_id": "SID", "secret_key": "SKEY", "sdk_app_id": "2400006666"},
-        {"sign_name": "地图直达", "template_id": "1110"},
-    )
-    for code, msg, kind, retryable in (
-        (
-            "FailedOperation.InsufficientBalanceInSmsPackage",
-            "套餐包余量不足",
-            "quota",
-            False,
-        ),
-        ("AuthFailure.SecretIdNotFound", "secret id not found", "auth", False),
-        (
-            "FailedOperation.TemplateIncorrectOrUnapproved",
-            "template not approved",
-            "template",
-            False,
-        ),
-        (
-            "LimitExceeded.PhoneNumberThirtySecondLimit",
-            "frequency limit",
-            "quota",
-            True,
-        ),
-    ):
-        calls = []
-        _install_tencent_sms(monkeypatch, calls, code=code, message=msg)
-        res = await channel.send("13800001111", make_msg())
-        assert res.ok is False
-        assert res.error_kind == kind and res.retryable is retryable
-
-
-# ---------------- 百度智能云短信 ----------------
-
-
-def _install_baidu_sms(monkeypatch, calls, response):
-    class FakeClient:
-        def __init__(self, config):
-            self.config = config
-
-        def send_message(self, **kwargs):
-            calls.append(kwargs)
-            return response
-
-    _mod(monkeypatch, "baidubce.services.sms.sms_client", SmsClient=FakeClient)
-    _mod(
-        monkeypatch,
-        "baidubce.bce_client_configuration",
-        BceClientConfiguration=lambda **kw: SimpleNamespace(**kw),
-    )
-    _mod(
-        monkeypatch,
-        "baidubce.auth.bce_credentials",
-        BceCredentials=lambda ak, sk: SimpleNamespace(ak=ak, sk=sk),
-    )
-
-
-@pytest.mark.asyncio
-async def test_sms_baidu_success_and_error(monkeypatch):
-    calls = []
-    _install_baidu_sms(
-        monkeypatch, calls, {"code": "0", "message": "success", "requestId": "RID-1"}
-    )
-    channel = SmsBaiduChannel(
-        {"access_key_id": "AK", "secret_access_key": "SK", "signature_id": "SIG-1"},
-        {
-            "sign_name": "地图直达",
-            "template_id": "TPL-1",
-            "template_params": "app,name",
-        },
-    )
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is True and res.provider_msg_id == "RID-1"
-    kw = calls[0]
-    assert kw["signature_id"] == "SIG-1" and kw["template_id"] == "TPL-1"
-    assert kw["mobile"] == "13800001111"
-    assert kw["content_var_dict"] == {"app": "高德地图", "name": "西湖风景名胜区"}
-
-    calls.clear()
-    _install_baidu_sms(
-        monkeypatch,
-        calls,
-        {"code": "1105", "message": "template not approved", "requestId": "R2"},
-    )
-    bad = await channel.send("13800001111", make_msg())
-    assert bad.ok is False and bad.error_kind == "template"
-
-
-@pytest.mark.asyncio
-async def test_sms_baidu_missing_sdk_hint(monkeypatch):
-    for name in (
-        "baidubce.services.sms.sms_client",
-        "baidubce.bce_client_configuration",
-        "baidubce.auth.bce_credentials",
-    ):
-        monkeypatch.setitem(sys.modules, name, None)
-    channel = SmsBaiduChannel(
-        {"access_key_id": "AK", "secret_access_key": "SK", "signature_id": "SIG-1"},
-        {"sign_name": "地图直达", "template_id": "TPL-1"},
-    )
-    res = await channel.send("13800001111", make_msg())
-    assert res.ok is False and res.error_kind == "config"
-    assert "pip install bce-python-sdk" in res.error
 
 
 # ---------------- 邮件通道 ----------------
@@ -500,6 +182,10 @@ async def test_smtp_missing_config():
 @pytest.mark.asyncio
 async def test_mail_aliyun_success_and_missing_sdk(monkeypatch):
     calls = []
+
+    class _FakeReq:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
 
     class FakeClient:
         def __init__(self, config):
@@ -847,34 +533,22 @@ def test_build_channels_from_registry_and_extension():
     )
     from astrbot_plugin_ios_shortcuts.channels.base import _CHANNEL_BUILDERS, dig_config
 
-    # 内置通道全部通过 @register_channel 登记
+    # 内置通道全部通过 @register_channel 登记（短信链路已移除，仅保留邮件类）
     registered = registered_channels()
     for key in (
         ("email", "smtp"),
         ("email", "aliyun"),
         ("email", "tencent"),
         ("email", "agently"),
-        ("sms", "aliyun"),
-        ("sms", "tencent"),
-        ("sms", "baidu"),
     ):
         assert key in registered, f"未登记通道: {key}"
+    for key in (("sms", "aliyun"), ("sms", "tencent"), ("sms", "baidu")):
+        assert key not in registered, f"短信通道应已移除: {key}"
 
-    # 默认配置：邮件 aliyun；短信 none → 仅构建 email
+    # 默认配置：邮件 aliyun → 仅构建 email
     default_channels = build_channels(make_config())
     assert set(default_channels) == {"email"}
     assert default_channels["email"].provider == "aliyun"
-
-    # 配置开启短信后自动构建
-    cfg2 = make_config(
-        channels__sms_provider="tencent",
-        channels__sms_common__sign_name="地图直达",
-        channels__sms_common__template_id="1110",
-        channels__sms_tencent__sdk_app_id="2400666",
-    )
-    built = build_channels(cfg2)
-    assert set(built) == {"email", "sms"}
-    assert built["sms"].provider == "tencent"
 
     # 扩展：新增一个自定义 kind 通道，仅需继承 Channel + @register_channel，不改核心代码
     @register_channel("webhook", "ntfy_test")

@@ -1,4 +1,4 @@
-"""用户绑定服务：IM 用户 ID → 手机号 / 邮箱（验证码确认归属，10 分钟有效，最多 5 次尝试）。"""
+"""用户绑定服务：IM 用户 ID → 收件邮箱（验证码确认归属，10 分钟有效，最多 5 次尝试）。"""
 
 from __future__ import annotations
 
@@ -9,29 +9,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..core.redact import mask_email, mask_phone
+from ..core.redact import mask_email
 from .store import JsonStore
 
-PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
 
-BIND_CHANNELS = ("phone", "email")
+BIND_CHANNELS = ("email",)
 
 
 class BindError(Exception):
     """绑定流程错误（提示文本可直接展示给用户）。"""
-
-
-def normalize_phone(raw: str | None) -> str | None:
-    """归一化中国大陆手机号：去空格/横线/+86，校验 11 位。"""
-    if not raw:
-        return None
-    s = re.sub(r"[\s\-()]", "", str(raw))
-    if s.startswith("+86"):
-        s = s[3:]
-    elif s.startswith("86") and len(s) == 13:
-        s = s[2:]
-    return s if PHONE_RE.fullmatch(s) else None
 
 
 def normalize_email(raw: str | None) -> str | None:
@@ -43,22 +30,11 @@ def normalize_email(raw: str | None) -> str | None:
     return s
 
 
-def detect_channel(value: str) -> str | None:
-    """根据输入自动判断是手机号还是邮箱。"""
-    v = (value or "").strip()
-    if "@" in v:
-        return "email" if normalize_email(v) else None
-    if normalize_phone(v):
-        return "phone"
-    return None
-
-
 @dataclass
 class Contact:
     """投递目标（由绑定关系生成）。"""
 
     identity: str = ""
-    phone: str | None = None
     email: str | None = None
     shortcut_name: str | None = None
     preferred_channel: str | None = None
@@ -66,13 +42,9 @@ class Contact:
     def target(self, kind: str) -> str | None:
         if kind == "email":
             return self.email or None
-        if kind == "sms":
-            return self.phone or None
         return None
 
     def describe(self, kind: str) -> str:
-        if kind == "sms":
-            return mask_phone(self.phone)
         if kind == "email":
             return mask_email(self.email)
         return self.identity or "未绑定"
@@ -81,9 +53,7 @@ class Contact:
 @dataclass
 class Binding:
     identity: str
-    phone: str | None = None
     email: str | None = None
-    phone_verified: bool = False
     email_verified: bool = False
     shortcut_name: str | None = None
     preferences: dict[str, Any] = field(default_factory=dict)
@@ -92,22 +62,16 @@ class Binding:
 
     @property
     def is_bound(self) -> bool:
-        return bool(
-            (self.email and self.email_verified) or (self.phone and self.phone_verified)
-        )
+        return bool(self.email and self.email_verified)
 
     def masked_summary(self) -> str:
-        parts = []
         if self.email and self.email_verified:
-            parts.append(f"邮箱 {mask_email(self.email)}")
-        if self.phone and self.phone_verified:
-            parts.append(f"手机 {mask_phone(self.phone)}")
-        return " / ".join(parts) if parts else "未绑定"
+            return f"邮箱 {mask_email(self.email)}"
+        return "未绑定"
 
     def to_contact(self) -> Contact:
         return Contact(
             identity=self.identity,
-            phone=self.phone if self.phone_verified else None,
             email=self.email if self.email_verified else None,
             shortcut_name=self.shortcut_name,
             preferred_channel=self.preferences.get("channel"),
@@ -154,19 +118,12 @@ class Binder:
 
     # ---------- 验证码 ----------
     async def request_code(self, identity: str, channel: str, value: str) -> str:
-        """发起绑定：校验目标格式并生成 6 位验证码（由调用方负责发送给该目标）。"""
+        """发起绑定：校验邮箱格式并生成 6 位验证码（由调用方负责发送到该邮箱）。"""
         if channel not in BIND_CHANNELS:
-            raise BindError("绑定类型仅支持手机号(phone)或邮箱(email)")
-        if channel == "phone":
-            normalized = normalize_phone(value)
-            if not normalized:
-                raise BindError(
-                    "手机号格式不正确，请发送 11 位中国大陆手机号（如 13800001111）"
-                )
-        else:
-            normalized = normalize_email(value)
-            if not normalized:
-                raise BindError("邮箱格式不正确，请检查后重试（如 name@example.com）")
+            raise BindError("绑定类型仅支持邮箱(email)")
+        normalized = normalize_email(value)
+        if not normalized:
+            raise BindError("邮箱格式不正确，请检查后重试（如 name@example.com）")
         code = f"{secrets.randbelow(1000000):06d}"
         self._codes[identity] = {
             "channel": channel,
@@ -193,7 +150,7 @@ class Binder:
         """校验验证码并写入绑定，返回 (channel, value)。"""
         rec = self._codes.get(identity)
         if not rec:
-            raise BindError("没有待确认的绑定请求，请先发送 /sc bind <手机号或邮箱>")
+            raise BindError("没有待确认的绑定请求，请先发送 /sc bind <邮箱>")
         if self._clock() > rec["expires_at"]:
             self._codes.pop(identity, None)
             raise BindError(
@@ -231,10 +188,7 @@ class Binder:
         if not isinstance(user, dict):
             user = {"created_at": now}
             users[identity] = user
-        if channel == "phone":
-            user["phone"] = normalize_phone(value) or value
-            user["phone_verified"] = True
-        elif channel == "email":
+        if channel == "email":
             user["email"] = normalize_email(value) or value
             user["email_verified"] = True
         else:
@@ -252,11 +206,7 @@ class Binder:
                 return []
             targets = BIND_CHANNELS if channel == "all" else (channel,)
             for ch in targets:
-                if ch == "phone" and user.get("phone"):
-                    user.pop("phone", None)
-                    user["phone_verified"] = False
-                    removed.append("phone")
-                elif ch == "email" and user.get("email"):
+                if ch == "email" and user.get("email"):
                     user.pop("email", None)
                     user["email_verified"] = False
                     removed.append("email")
@@ -276,9 +226,7 @@ class Binder:
     def _to_binding(identity: str, user: dict[str, Any]) -> Binding:
         return Binding(
             identity=identity,
-            phone=user.get("phone"),
             email=user.get("email"),
-            phone_verified=bool(user.get("phone_verified")),
             email_verified=bool(user.get("email_verified")),
             shortcut_name=user.get("shortcut_name"),
             preferences=dict(user.get("preferences") or {}),

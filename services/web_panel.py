@@ -7,7 +7,7 @@ AstrBot v4.30.5 独立插件页面：metadata.yaml 的 views 声明 + views/<nam
 
 本模块把 endpoint（status / config / parse / test / rule）映射到插件实例能力，
 统一返回 JSON：成功 ``{"status":"ok","data":...}``；失败 ``{"status":"error","message":...,"data":...}``。
-所有返回给管理台的配置均脱敏（密钥 → ***，邮箱/手机号打码）。
+所有返回给管理台的配置均脱敏（密钥 → ***，邮箱打码）。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from astrbot.api.web import json_response, request
 
 from ..core import contract
 from ..core.redact import redact_text
-from .binder import normalize_email, normalize_phone
+from .binder import normalize_email
 
 ROUTE_PREFIX = "/astrbot_plugin_ios_shortcuts"
 PLUGIN_NAME = "astrbot_plugin_ios_shortcuts"
@@ -137,7 +137,6 @@ async def build_status(plugin) -> dict[str, Any]:
             "mail_provider": str(
                 cfg.get("channels.mail_provider", "aliyun") or "aliyun"
             ),
-            "sms_provider": str(cfg.get("channels.sms_provider", "none") or "none"),
         },
         "issues": _issues(cfg),
         "channels": channels,
@@ -264,20 +263,14 @@ async def send_test(
         return False, "调度器未初始化，请检查插件是否已加载", {}
     payload = payload if isinstance(payload, dict) else {}
     kind = str(payload.get("kind") or "email").strip().lower()
-    if kind not in ("email", "sms"):
-        return False, "kind 仅支持 email / sms", {}
+    if kind != "email":
+        return False, "短信通道已移除，kind 仅支持 email", {}
     raw_target = str(payload.get("target") or "").strip()
-    normalized: str | None = None
-    if kind == "email":
-        normalized = normalize_email(raw_target)
-        if not normalized:
-            return False, "请填写合法的测试收件邮箱（如 name@example.com）", {}
-    elif kind == "sms":
-        normalized = normalize_phone(raw_target)
-        if not normalized:
-            return False, "请填写合法的 11 位中国大陆手机号", {}
+    normalized = normalize_email(raw_target)
+    if not normalized:
+        return False, "请填写合法的测试收件邮箱（如 name@example.com）", {}
     identity = f"webui:{username or 'admin'}"
-    result = await plugin.dispatcher.send_test_message(identity, kind, normalized)
+    result = await plugin.dispatcher.send_test_message(identity, normalized)
     msg = "测试消息已发送" if result.ok else (result.error or "测试消息发送失败")
     return (
         True,

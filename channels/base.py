@@ -5,7 +5,6 @@ from __future__ import annotations
 import html as html_lib
 import importlib
 import json
-import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
@@ -26,15 +25,10 @@ ERROR_KINDS = (
     "unknown",
 )
 
-_URL_IN_TEXT_RE = re.compile(
-    r"(https?://|shortcuts://|www\.|[\w.-]+\.(?:com|cn|net|org|io|me|cc|top)(?:/|\b))",
-    re.IGNORECASE,
-)
-
 
 @dataclass
 class Message:
-    """待投递消息（邮件/短信共用）。"""
+    """待投递消息（邮件）。"""
 
     subject: str
     text: str
@@ -73,7 +67,7 @@ class Channel(ABC):
 
     name: str = "base"
     provider: str = "base"
-    kind: str = "email"  # email | sms
+    kind: str = "email"  # email
     supports_url: bool = True
 
     @abstractmethod
@@ -87,20 +81,6 @@ class Channel(ABC):
     async def close(self) -> None:
         """释放资源。"""
         return
-
-
-def contains_url(text: str | None) -> bool:
-    """判断文本中是否包含链接/URL（短信模板变量合规检查用）。"""
-    if not text:
-        return False
-    return bool(_URL_IN_TEXT_RE.search(str(text)))
-
-
-def truncate(text: str | None, limit: int) -> str:
-    s = (text or "").strip()
-    if limit <= 0:
-        return ""
-    return s if len(s) <= limit else s[:limit]
 
 
 def lazy_import(module_name: str, pip_name: str | None = None) -> Any:

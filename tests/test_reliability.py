@@ -193,7 +193,7 @@ async def test_no_channel_parse_still_works_and_send_reports_clearly(make_plugin
         test_out = "\n".join(
             await collect(p.sc_test(FakeEvent("", sender_id="user-1")))
         )
-        assert "没有可用通道" in test_out or "未绑定" in test_out
+        assert "没有可用邮件通道" in test_out or "未绑定" in test_out
     finally:
         await p.terminate()
 

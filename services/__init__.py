@@ -5,9 +5,7 @@ from .binder import (
     BindError,
     Binding,
     Contact,
-    detect_channel,
     normalize_email,
-    normalize_phone,
 )
 from .config_manager import ConfigIssue, ConfigManager, flatten_schema, load_schema
 from .delivery import (
@@ -41,9 +39,7 @@ __all__ = [
     "RateLimiter",
     "SetupWizard",
     "build_doctor_report",
-    "detect_channel",
     "flatten_schema",
     "load_schema",
     "normalize_email",
-    "normalize_phone",
 ]

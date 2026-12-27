@@ -215,9 +215,7 @@ class SetupWizard:
                 target = binding.email
         if not target:
             return "邮箱格式不正确，请重新回复测试收件邮箱（或回复「跳过」）："
-        result = await self.plugin.dispatcher.send_test_message(
-            identity, "email", target
-        )
+        result = await self.plugin.dispatcher.send_test_message(identity, target)
         session["step"] = "bind_email"
         if result.ok:
             head = f"✅ 测试邮件已发送到 {mask_email(target)}，请查收（若未收到请检查垃圾箱/SPF/DKIM 配置）。"
@@ -240,7 +238,7 @@ class SetupWizard:
         except BindError as exc:
             return f"❌ {exc}"
         result = await self.plugin.dispatcher.send_verification_code(
-            identity, "email", email, code
+            identity, email, code
         )
         if not result.ok:
             session["step"] = "ask_auto"

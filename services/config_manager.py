@@ -307,7 +307,7 @@ class ConfigManager:
         return node
 
     def masked_dict(self) -> dict[str, Any]:
-        """返回整个配置的脱敏副本（密钥→***，邮箱/手机号打码）。"""
+        """返回整个配置的脱敏副本（密钥→***，邮箱等联系方式打码）。"""
         return self._mask_tree(
             copy.deepcopy(dict(self._cfg)) if isinstance(self._cfg, Mapping) else {}
         )
@@ -357,11 +357,11 @@ class ConfigManager:
             err("channels.enabled", '必须为列表，例如 ["email"]')
             enabled = []
         else:
-            unknown = [x for x in enabled if x not in ("email", "sms")]
+            unknown = [x for x in enabled if x != "email"]
             if unknown:
                 err(
                     "channels.enabled",
-                    f"包含未知通道: {unknown}（可选 email/sms）",
+                    f"包含未知通道: {unknown}（当前仅支持 email）",
                 )
             if not enabled:
                 warn(
@@ -435,34 +435,6 @@ class ConfigManager:
                         "channels.mail_agently.timeout_seconds",
                         "agently-cli 发送超时必须为整数",
                     )
-
-        sms_provider = str(self.get("channels.sms_provider", "none") or "none").lower()
-        if sms_provider not in ("none", "aliyun", "tencent", "baidu"):
-            err("channels.sms_provider", "可选值为 none/aliyun/tencent/baidu")
-        elif sms_provider != "none":
-            if "sms" not in enabled:
-                warn(
-                    "channels.enabled",
-                    "已配置短信服务商但 channels.enabled 未包含 sms，自动发送不会使用短信通道",
-                )
-            for key in ("sign_name", "template_id"):
-                if not str(self.get(f"channels.sms_common.{key}", "") or "").strip():
-                    err(f"channels.sms_common.{key}", "短信通道必需项不能为空")
-            if sms_provider == "aliyun":
-                req_keys = ("access_key_id", "access_key_secret")
-            elif sms_provider == "tencent":
-                req_keys = ("secret_id", "secret_key", "sdk_app_id")
-            else:
-                req_keys = ("access_key_id", "secret_access_key", "signature_id")
-            for key in req_keys:
-                if not str(
-                    self.get(f"channels.sms_{sms_provider}.{key}", "") or ""
-                ).strip():
-                    err(f"channels.sms_{sms_provider}.{key}", "短信通道必需项不能为空")
-            warn(
-                "channels.sms_provider",
-                "三家短信模板均不允许模板变量包含链接，短信通道仅发送“固定模板+短变量”的提醒；完整快捷指令 URL 由邮件通道发送",
-            )
 
         # 3) 安全
         admin_ids = self.get("security.admin_ids", [])

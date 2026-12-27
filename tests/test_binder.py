@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from astrbot_plugin_ios_shortcuts.core.redact import mask_email, mask_phone
+from astrbot_plugin_ios_shortcuts.core.redact import mask_email
 from astrbot_plugin_ios_shortcuts.services.binder import (
     Binder,
     BindError,
     Contact,
-    detect_channel,
     normalize_email,
-    normalize_phone,
 )
 from astrbot_plugin_ios_shortcuts.services.store import JsonStore
 
@@ -28,18 +26,11 @@ class FakeClock:
         self.now += seconds
 
 
-def test_normalize_phone_email_and_detect():
-    assert normalize_phone("13800001111") == "13800001111"
-    assert normalize_phone("+86 138-0000-1111") == "13800001111"
-    assert normalize_phone("8613800001111") == "13800001111"
-    assert normalize_phone("12345") is None
-    assert normalize_phone("23800001111") is None
+def test_normalize_email_and_phone_unsupported():
     assert normalize_email("  Alice@Example.COM ") == "alice@example.com"
     assert normalize_email("bad@@example.com") is None
     assert normalize_email("") is None
-    assert detect_channel("name@example.com") == "email"
-    assert detect_channel("13800001111") == "phone"
-    assert detect_channel("hello") is None
+    assert normalize_email("13800001111") is None
 
 
 @pytest.mark.asyncio
@@ -70,7 +61,6 @@ async def test_bind_email_with_code_flow(tmp_path):
     binding = await binder.get_binding(identity)
     assert binding is not None and binding.is_bound
     assert binding.email == "me@example.com" and binding.email_verified
-    assert binding.phone is None and not binding.phone_verified
     assert binding.masked_summary() == f"邮箱 {mask_email('me@example.com')}"
     # 脱敏摘要不含明文
     assert "me@example.com" not in binding.masked_summary()
@@ -109,7 +99,7 @@ async def test_bind_code_max_5_attempts_then_reject(tmp_path):
         JsonStore(tmp_path / "b.json"), clock=clock, code_ttl=600, max_attempts=5
     )
     await binder.load()
-    real = await binder.request_code("u", "phone", "13800001111")
+    real = await binder.request_code("u", "email", "max5@example.com")
     wrong = "000000" if real != "000000" else "111111"
     for i in range(4):
         with pytest.raises(BindError) as exc:
@@ -132,35 +122,30 @@ async def test_request_code_validation_and_unbind(tmp_path):
     await binder.load()
     with pytest.raises(BindError):
         await binder.request_code("u", "email", "not-an-email")
+    # 短信链路已移除：phone/fax 绑定类型均被拒绝
     with pytest.raises(BindError):
-        await binder.request_code("u", "phone", "12345")
+        await binder.request_code("u", "phone", "13800001111")
     with pytest.raises(BindError):
         await binder.request_code("u", "fax", "x")
 
     code_e = await binder.request_code("u", "email", "a@b.com")
     await binder.confirm_code("u", code_e)
-    code_p = await binder.request_code("u", "phone", "13800001111")
-    await binder.confirm_code("u", code_p)
 
     binding = await binder.get_binding("u")
-    assert binding.email == "a@b.com" and binding.phone == "13800001111"
+    assert binding.email == "a@b.com"
     assert binding.is_bound
     contact = binding.to_contact()
     assert isinstance(contact, Contact)
-    assert (
-        contact.target("email") == "a@b.com" and contact.target("sms") == "13800001111"
-    )
-    assert "13800001111" not in binding.masked_summary()
-    assert mask_phone("13800001111") in binding.masked_summary()
+    assert contact.target("email") == "a@b.com" and contact.target("sms") is None
+    assert "a@b.com" not in binding.masked_summary()
+    assert mask_email("a@b.com") in binding.masked_summary()
 
     removed = await binder.unbind("u", "email")
     assert removed == ["email"]
     binding2 = await binder.get_binding("u")
     assert binding2.email is None and not binding2.email_verified
-    assert binding2.phone == "13800001111"
     assert binding2.to_contact().target("email") is None
-    assert (await binder.unbind("u", "all")) == ["phone"]
-    assert not (await binder.get_binding("u")).is_bound
+    assert (await binder.unbind("u", "all")) == []
     assert await binder.unbind("nobody", "all") == []
 
 

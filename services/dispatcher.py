@@ -151,7 +151,7 @@ class Dispatcher:
             lines.append(f"出行方式：{mode_label}")
         lines.append(f"点击下方链接，在 iPhone 上触发「{name}」快捷指令。")
         text_body = "\n".join(lines)
-        seed = f"{url}|{contact.email or ''}|{contact.phone or ''}|{contact.identity or ''}"
+        seed = f"{url}|{contact.email or ''}|{contact.identity or ''}"
         dedup_key = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
         html = render_email_html(
             Message(subject=subject, text=text_body, url=url, intent=intent)
@@ -281,7 +281,7 @@ class Dispatcher:
 
     # ---------- 验证码 / 测试消息 ----------
     async def send_verification_code(
-        self, identity: str, kind: str, target: str, code: str
+        self, identity: str, target: str, code: str
     ) -> DeliveryResult:
         ttl_min = max(
             1, self.config.get_int("security.bind_code_ttl_seconds", 600) // 60
@@ -299,30 +299,24 @@ class Dispatcher:
         message = Message(
             subject=subject, text=text, html=html, url=None, intent=None, dedup_key=None
         )
-        contact = Contact(
-            identity=identity,
-            email=target if kind == "email" else None,
-            phone=target if kind == "sms" else None,
-        )
+        contact = Contact(identity=identity, email=target)
         return await self.delivery.deliver(
             contact,
             message,
             user_key=f"bind:{identity}",
-            order=[kind],
+            order=["email"],
             bypass_dedup=True,
         )
 
     async def send_test_message(
-        self, identity: str, kind: str, target: str | None = None
+        self, identity: str, target: str | None = None
     ) -> DeliveryResult:
-        """向自己绑定的地址（或指定 target）发送一条测试消息。"""
+        """向自己绑定的邮箱（或指定 target）发送一条测试消息。"""
         binding = await self.binder.get_binding(identity)
-        email = target if kind == "email" and target else None
-        phone = target if kind == "sms" and target else None
+        email = target or None
         if binding is not None:
             email = email or binding.email
-            phone = phone or binding.phone
-        contact = Contact(identity=identity, email=email, phone=phone)
+        contact = Contact(identity=identity, email=email)
         sample = Intent(
             type="nav",
             app="amap",
@@ -346,6 +340,6 @@ class Dispatcher:
             contact,
             message,
             user_key=f"test:{identity}",
-            order=[kind],
+            order=["email"],
             bypass_dedup=True,
         )

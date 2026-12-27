@@ -87,19 +87,8 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
         f"冷却={plugin.cfg.get_int('security.cooldown_seconds', 10)}s"
     )
 
-    # 6) 通道限制提示
-    sms_provider = str(plugin.cfg.get("channels.sms_provider", "none") or "none")
-    lines.append(
-        "6) 短信通道："
-        + (
-            "未启用（默认主通道为邮件；三家短信模板均不允许模板变量包含链接）"
-            if sms_provider == "none"
-            else f"{sms_provider}（仅发送固定模板+短变量；该模板不允许链接，建议改用邮件通道；变量含链接会被拦截并给出提示）"
-        )
-    )
-
-    # 7) 当前用户绑定状态（脱敏）
-    binding_line = "7) 绑定状态："
+    # 6) 当前用户绑定状态（脱敏）
+    binding_line = "6) 绑定状态："
     if identity:
         try:
             binding = await plugin.binder.get_binding(identity)
@@ -116,5 +105,5 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
     else:
         binding_line += "（未提供用户标识）"
     lines.append(binding_line)
-    lines.append(f"8) 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"7) 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
     return "\n".join(lines)

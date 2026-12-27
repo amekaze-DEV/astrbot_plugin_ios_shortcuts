@@ -119,22 +119,24 @@ async def test_test_channel_tool(plugin):
     await _init(plugin)
     try:
         denied = await plugin.ios_shortcuts_test_channel(
-            FakeEvent("", sender_id="alice"), "email"
+            FakeEvent("", sender_id="alice")
         )
         assert "仅管理员" in denied
 
-        bad_kind = await plugin.ios_shortcuts_test_channel(ADMIN, "fax")
-        assert "仅支持" in bad_kind
-
-        not_enabled = await plugin.ios_shortcuts_test_channel(ADMIN, "sms")
-        assert "未启用" in not_enabled
+        # 未构建邮件通道时给出明确提示
+        saved = plugin.channels.pop("email")
+        try:
+            not_enabled = await plugin.ios_shortcuts_test_channel(ADMIN)
+            assert "未启用" in not_enabled
+        finally:
+            plugin.channels["email"] = saved
 
         # 管理员绑定邮箱并替换通道后发送测试
         await plugin.binder.bind_verified(
             "testplat:admin-1", "email", "admin@example.com"
         )
         fake = swap_email_channel(plugin)
-        ok = await plugin.ios_shortcuts_test_channel(ADMIN, "email")
+        ok = await plugin.ios_shortcuts_test_channel(ADMIN)
         assert "✅" in ok and "a***@example.com" in ok
         assert len(fake.calls) == 1 and fake.calls[0][0] == "admin@example.com"
     finally:
@@ -150,7 +152,7 @@ async def test_binding_status_tool(plugin):
         )
         assert "a***@example.com" in own
         assert "alice@example.com" not in own
-        assert "未绑定" in own  # 手机未绑定
+        assert "手机" not in own  # 短信链路已移除，绑定状态仅显示邮箱
 
         # 非管理员查询他人 → 拒绝
         denied = await plugin.ios_shortcuts_binding_status(

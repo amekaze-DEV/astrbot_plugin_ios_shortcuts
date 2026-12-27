@@ -115,30 +115,32 @@ async def test_non_retryable_does_not_retry_and_fails_over():
             ),
         ],
     )
-    sms = FakeChannel(
-        name="s",
-        provider="tencent_sms",
-        kind="sms",
+    backup = FakeChannel(
+        name="b",
+        provider="backup_provider",
+        kind="backup",
         script=[
             SendResult(
                 ok=False, error="模板未通过", error_kind="template", retryable=False
             ),
         ],
     )
-    svc, _clock, sleeps = build_service({"email": email, "sms": sms}, ["email", "sms"])
-    contact = Contact(identity="u1", email="me@example.com", phone="13800001111")
+    svc, _clock, sleeps = build_service(
+        {"email": email, "backup": backup}, ["email", "backup"]
+    )
+    contact = Contact(identity="u1", email="me@example.com")
     res = await svc.deliver(contact, make_msg())
     assert res.ok is False
     assert len(email.calls) == 1  # 不可重试错误不重试
-    assert len(sms.calls) == 1  # 故障转移到下一通道
-    assert res.tried == ["email", "sms"]
+    assert len(backup.calls) == 1  # 故障转移到下一通道
+    assert res.tried == ["email", "backup"]
     assert res.error_kind == "template"
-    assert "aliyun" in res.error and "tencent_sms" in res.error
+    assert "aliyun" in res.error and "backup_provider" in res.error
     assert sleeps == []
 
 
 @pytest.mark.asyncio
-async def test_failover_email_to_sms_after_retries_and_provider_id():
+async def test_failover_to_backup_after_retries_and_provider_id():
     email = FakeChannel(
         name="e",
         provider="aliyun",
@@ -149,25 +151,24 @@ async def test_failover_email_to_sms_after_retries_and_provider_id():
         ]
         * 3,
     )
-    sms = FakeChannel(
-        name="s",
-        provider="tencent_sms",
-        kind="sms",
+    backup = FakeChannel(
+        name="b",
+        provider="backup_provider",
+        kind="backup",
         script=[
-            SendResult(ok=True, provider_msg_id="SMS-9", latency_ms=3),
+            SendResult(ok=True, provider_msg_id="BACKUP-9", latency_ms=3),
         ],
     )
     svc, _clock, _sleeps = build_service(
-        {"email": email, "sms": sms}, ["email", "sms"], retry_count=2
+        {"email": email, "backup": backup}, ["email", "backup"], retry_count=2
     )
-    contact = Contact(identity="u1", email="me@example.com", phone="13800001111")
+    contact = Contact(identity="u1", email="me@example.com")
     res = await svc.deliver(contact, make_msg())
     assert res.ok is True
-    assert res.channel == "sms" and res.provider == "tencent_sms"
-    assert res.attempts == 4  # email 3 次 + sms 1 次
-    assert res.tried == ["email", "sms"]
-    assert len(email.calls) == 3 and len(sms.calls) == 1
-    assert sms.calls[0][0] == "13800001111"
+    assert res.channel == "backup" and res.provider == "backup_provider"
+    assert res.attempts == 4  # email 3 次 + backup 1 次
+    assert res.tried == ["email", "backup"]
+    assert len(email.calls) == 3 and len(backup.calls) == 1
 
 
 @pytest.mark.asyncio

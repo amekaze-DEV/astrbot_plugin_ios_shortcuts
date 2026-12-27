@@ -124,7 +124,7 @@ async def test_sc_contract_and_doctor(make_plugin):
         doctor = "\n".join(await collect(p.sc_doctor(FakeEvent(""))))
         assert "配置校验" in doctor and "通道状态" in doctor
         assert "捷径名称：地图直达" in doctor
-        assert "7) 绑定状态：" in doctor and "未绑定" in doctor
+        assert "6) 绑定状态：" in doctor and "未绑定" in doctor
 
         # 已绑定用户的自检报告显示脱敏后的绑定状态
         await bind_email(p, identity="testplat:viewer", email="viewer@example.com")
@@ -252,10 +252,10 @@ async def test_sc_bind_and_confirm_flow(make_plugin):
         usage = "\n".join(await collect(p.sc_bind(FakeEvent(""), "")))
         assert "用法" in usage
         bad_fmt = "\n".join(await collect(p.sc_bind(FakeEvent(""), "not-valid")))
-        assert "格式无法识别" in bad_fmt
-        # 短信通道未启用时绑定手机号给出明确提示
+        assert "邮箱格式不正确" in bad_fmt
+        # 短信链路已移除：手机号不再支持绑定
         phone = "\n".join(await collect(p.sc_bind(FakeEvent(""), "13800001111")))
-        assert "未启用短信通道" in phone
+        assert "邮箱格式不正确" in phone
     finally:
         await p.terminate()
 
