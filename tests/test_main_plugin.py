@@ -306,8 +306,11 @@ async def test_e2e_amap_nav_message_to_email(make_plugin):
         assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
         assert q["dev"] == ["0"]
         assert "灵隐寺" in msg.subject and "高德地图" in msg.subject
-        assert msg.url_label == "在高德地图中打开"
-        assert [name for name, _ in msg.alt_links] == ["百度地图", "腾讯地图"]
+        assert msg.url_label == "导航到"
+        # 正文精简为「导航到」+ URL 两行，无其他多余字符
+        assert msg.text == f"导航到\n{msg.url}"
+        assert "baidumap://" not in msg.html and "qqmap://" not in msg.html
+        assert "西湖风景名胜区" not in msg.html  # 正文不含目的地名称说明等
     finally:
         await p.terminate()
 

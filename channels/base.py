@@ -38,10 +38,8 @@ class Message:
     # 幂等键：同时用作厂商侧 OutId/SessionContext，重试时保持不变
     dedup_key: str | None = None
     labels: dict[str, Any] = field(default_factory=dict)
-    # 主链接按钮文案（如「在高德地图中打开」）；为空时使用默认文案
+    # 正文首行前缀文案（默认「导航到」）
     url_label: str | None = None
-    # 备选链接 [(名称, url)]，例如其他两家地图 App 的 iOS Deep Link
-    alt_links: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -107,54 +105,41 @@ def lazy_import(module_name: str, pip_name: str | None = None) -> Any:
 
 
 def render_email_html(content: Message) -> str:
-    """邮件 HTML 正文：主 Deep Link 按钮 + 纯文本备选链接 + 其他地图 App 备选。"""
-    subject = html_lib.escape(content.subject or "")
-    body = html_lib.escape(content.text or "").replace("\n", "<br>")
-    parts = [
-        "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:15px;line-height:1.6;color:#222\">",
-        f'<h3 style="margin:0 0 12px">{subject}</h3>',
-        f'<p style="margin:0 0 16px">{body}</p>',
-    ]
+    """邮件 HTML 正文。
+
+    有 url 时大幅精简为「导航到」+ 可点击 URL 两行，不输出任何其他文案；
+    无 url 时（如验证码邮件，通常自带 html）兜底输出标题 + 正文。
+    """
     if content.url:
         href = html_lib.escape(content.url, quote=True)
-        label = html_lib.escape(content.url_label or "点击打开地图")
-        parts.append(
-            f'<p style="margin:0 0 12px"><a href="{href}" '
-            'style="display:inline-block;padding:10px 18px;background:#0a84ff;color:#fff;'
-            f'border-radius:8px;text-decoration:none;font-weight:600">{label}</a></p>'
+        label = html_lib.escape(content.url_label or "导航到")
+        url_text = html_lib.escape(content.url)
+        return (
+            "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',"
+            'sans-serif;font-size:16px;line-height:1.6;color:#222">'
+            f'<p style="margin:0 0 4px">{label}</p>'
+            f'<p style="margin:0"><a href="{href}" style="color:#0a84ff;word-break:break-all">'
+            f"{url_text}</a></p>"
+            "</div>"
         )
-        parts.append(
-            f'<p style="margin:0;color:#888;font-size:12px;word-break:break-all">若按钮无法点击，请复制下方链接到 Safari 打开：<br>{html_lib.escape(content.url)}</p>'
-        )
-    if content.alt_links:
-        parts.append(
-            '<p style="margin:16px 0 4px;color:#555;font-size:13px">其他地图 App：</p>'
-        )
-        for name, url in content.alt_links:
-            href = html_lib.escape(url, quote=True)
-            parts.append(
-                f'<p style="margin:4px 0;font-size:13px;word-break:break-all">{html_lib.escape(name)}：'
-                f'<a href="{href}" style="color:#0a84ff">{html_lib.escape(url)}</a></p>'
-            )
-    parts.append("</div>")
-    return "".join(parts)
+    subject = html_lib.escape(content.subject or "")
+    body = html_lib.escape(content.text or "").replace("\n", "<br>")
+    return (
+        "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:15px;line-height:1.6;color:#222\">"
+        f'<h3 style="margin:0 0 12px">{subject}</h3>'
+        f'<p style="margin:0 0 16px">{body}</p>'
+        "</div>"
+    )
 
 
 def render_email_body(content: Message) -> str:
-    """邮件纯文本正文。"""
-    lines = [content.subject or "", "", content.text or ""]
+    """邮件纯文本正文。
+
+    有 url 时精简为「导航到」+ URL（两行，无其他字符）；无 url 时兜底标题 + 正文。
+    """
     if content.url:
-        lines.extend(
-            [
-                "",
-                f"{content.url_label or '点击打开地图'}（在 iPhone 上点击，或复制到 Safari 打开）：",
-                content.url,
-            ]
-        )
-    if content.alt_links:
-        lines.extend(["", "其他地图 App："])
-        for name, url in content.alt_links:
-            lines.append(f"{name}：{url}")
+        return f"{content.url_label or '导航到'}\n{content.url}\n"
+    lines = [content.subject or "", "", content.text or ""]
     return "\n".join(lines).strip() + "\n"
 
 

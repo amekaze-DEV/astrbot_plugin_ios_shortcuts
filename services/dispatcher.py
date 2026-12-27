@@ -136,33 +136,19 @@ class Dispatcher:
     ) -> Message:
         name = self._shortcut_name(shortcut_name or contact.shortcut_name)
         app = contract.resolve_primary_app(intent)
-        links = contract.build_deep_links(intent)
-        url = links[app]
+        url = contract.build_deep_links(intent)[app]
         app_label = APP_LABELS.get(app, app)
         type_label = TYPE_LABELS.get(intent.type, intent.type)
-        mode_label = MODE_LABELS.get(intent.mode or "", "")
         dest = display_name(intent)
         subject = f"[{name}] {app_label}·{type_label} → {dest}"
-        lines = [f"目的地：{dest}"]
-        if intent.addr and intent.addr != dest:
-            lines.append(f"地址：{intent.addr}")
-        if mode_label and intent.type in ("route", "nav"):
-            lines.append(f"出行方式：{mode_label}")
-        lines.append(f"点击下方链接，在 iPhone 上用{app_label}打开。")
-        text_body = "\n".join(lines)
         seed = f"{url}|{contact.email or ''}|{contact.identity or ''}"
         dedup_key = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-        alt_links = [
-            (APP_LABELS.get(k, k), links[k])
-            for k in contract.APP_ORDER
-            if k != app and links.get(k)
-        ]
+        # 邮件正文精简为「导航到」+ URL 两行，不放任何其他字符
         message = Message(
             subject=subject,
-            text=text_body,
+            text=f"导航到\n{url}",
             url=url,
-            url_label=f"在{app_label}中打开",
-            alt_links=alt_links,
+            url_label="导航到",
             intent=intent,
             dedup_key=dedup_key,
         )
@@ -334,11 +320,6 @@ class Dispatcher:
             sample, contact, binding.shortcut_name if binding else None
         )
         message.subject = "[地图直达] 通道测试（示例链接）"
-        message.text = (
-            "这是一条通道测试消息，下方链接为示例 iOS 地图功能 URL（高德 iosamap://），可验证邮件渲染与点击是否正常。\n"
-            + message.text
-        )
-        message.html = render_email_html(message)
         message.dedup_key = None
         return await self.delivery.deliver(
             contact,

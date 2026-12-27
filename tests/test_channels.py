@@ -108,22 +108,21 @@ def test_lazy_import_missing_has_install_hint():
 def test_render_email_html_contains_button_and_plain_link():
     html = render_email_html(make_msg())
     assert f'href="{SAMPLE_URL.replace("&", "&amp;")}"' in html
-    assert "点击打开地图" in html
+    assert ">导航到<" in html
     assert SAMPLE_URL.replace("&", "&amp;") in html
+    # 正文大幅精简：不出现主题、目的地、说明、备选链接等任何多余内容
+    assert "西湖风景名胜区" not in html
+    assert "其他地图 App" not in html and "若按钮无法点击" not in html
 
-    # 自定义按钮文案 + 其他地图 App 备选链接（HTML 与纯文本都展示原始 URL，便于复制）
-    alt_url = (
-        "baidumap://map/navi?location=30.247,120.149&coord_type=bd09ll&src=astrbot"
-    )
+    # 纯文本正文就是「导航到」+ URL 两行
+    plain = render_email_body(make_msg())
+    assert plain == f"导航到\n{SAMPLE_URL}\n"
+
+    # 自定义前缀文案
     msg = make_msg()
-    msg.url_label = "在高德地图中打开"
-    msg.alt_links = [("百度地图", alt_url)]
-    html2 = render_email_html(msg)
-    assert "在高德地图中打开" in html2 and "其他地图 App：" in html2
-    assert "百度地图：" in html2 and alt_url.replace("&", "&amp;") in html2
-    plain = render_email_body(msg)
-    assert "在高德地图中打开" in plain
-    assert f"百度地图：{alt_url}" in plain
+    msg.url_label = "去这里"
+    assert render_email_body(msg) == f"去这里\n{SAMPLE_URL}\n"
+    assert "去这里" in render_email_html(msg)
 
 
 @pytest.mark.asyncio
@@ -359,9 +358,9 @@ async def test_mail_agently_send_builds_html_and_parses_success(monkeypatch, tmp
     assert args[args.index("--body-format") + 1] == "html"
     assert "--confirmed" in args
     assert "高德地图" in args[args.index("--subject") + 1]
-    # 写入 body.html 的 HTML 含主按钮与纯文本备选链接
+    # 写入 body.html 的 HTML 为精简正文：仅「导航到」+ URL
     assert SAMPLE_URL.replace("&", "&amp;") in call["body"]
-    assert "点击打开地图" in call["body"]
+    assert ">导航到<" in call["body"]
 
 
 @pytest.mark.asyncio

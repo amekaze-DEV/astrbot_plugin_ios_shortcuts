@@ -135,15 +135,13 @@ async def test_handle_text_success_generates_url_and_sends(tmp_path):
     to, message = rig.channel.calls[0]
     assert to == "me@example.com"
     assert message.url == url
-    assert message.url_label == "在高德地图中打开"
-    assert [name for name, _ in message.alt_links] == ["百度地图", "腾讯地图"]
-    assert message.alt_links[0][1].startswith("baidumap://map/navi?")
-    assert message.alt_links[1][1].startswith("qqmap://map/routeplan?")
+    assert message.url_label == "导航到"
+    assert message.text == f"导航到\n{url}"
     assert "高德地图" in message.subject and "灵隐寺" in message.subject
     from astrbot_plugin_ios_shortcuts.channels.base import render_email_body
 
-    body = render_email_body(message)
-    assert url in body and "其他地图 App：" in body and "百度地图：" in body
+    # 邮件正文只有「导航到」+ URL，无其他多余字符
+    assert render_email_body(message) == f"导航到\n{url}\n"
     assert "已发送到 m***@example.com" in out.user_message
     assert "me@example.com" not in out.user_message
 
@@ -274,7 +272,7 @@ async def test_binding_name_override_in_subject_and_deep_link(tmp_path):
     assert out.deep_link.startswith("iosamap://navi?")
     message = rig.channel.calls[0][1]
     assert "回家导航" in message.subject
-    assert message.url_label == "在高德地图中打开"
+    assert message.url_label == "导航到"
     assert "回家导航" not in message.url  # 深链本身与标签名无关
 
 
@@ -308,7 +306,8 @@ async def test_send_test_message_uses_bound_address_and_sample_url(tmp_path):
     q = parse_qs(urlsplit(message.url).query)
     assert q["poiname"] == ["西湖风景名胜区"]
     assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
-    assert message.url_label == "在高德地图中打开"
+    assert message.url_label == "导航到"
+    assert message.text == f"导航到\n{message.url}"
 
     # 未绑定且未指定 target → 无可用通道
     rig2 = Rig(tmp_path / "2")
