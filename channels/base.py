@@ -34,7 +34,7 @@ _URL_IN_TEXT_RE = re.compile(
 
 @dataclass
 class Message:
-    """待投递消息（邮件/短信/推送共用）。"""
+    """待投递消息（邮件/短信共用）。"""
 
     subject: str
     text: str
@@ -73,7 +73,7 @@ class Channel(ABC):
 
     name: str = "base"
     provider: str = "base"
-    kind: str = "email"  # email | sms | push
+    kind: str = "email"  # email | sms
     supports_url: bool = True
 
     @abstractmethod
@@ -282,7 +282,7 @@ def register_channel(kind: str, provider: str):
     """装饰器：登记某 kind 下 provider 的通道构造器。
 
     构造器签名约定：``factory(config, *, timeout: float) -> Channel | None``
-    （返回 None 表示当前配置未启用该通道，例如 Bark key 为空）。
+    （返回 None 表示当前配置未启用该通道）。
     """
 
     def decorator(builder: ChannelBuilder) -> ChannelBuilder:

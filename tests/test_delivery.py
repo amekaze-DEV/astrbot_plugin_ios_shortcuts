@@ -138,7 +138,7 @@ async def test_non_retryable_does_not_retry_and_fails_over():
 
 
 @pytest.mark.asyncio
-async def test_failover_email_to_push_and_provider_id():
+async def test_failover_email_to_sms_after_retries_and_provider_id():
     email = FakeChannel(
         name="e",
         provider="aliyun",
@@ -149,26 +149,25 @@ async def test_failover_email_to_push_and_provider_id():
         ]
         * 3,
     )
-    push = FakeChannel(
-        name="p",
-        provider="bark",
-        kind="push",
+    sms = FakeChannel(
+        name="s",
+        provider="tencent_sms",
+        kind="sms",
         script=[
-            SendResult(ok=True, provider_msg_id="PUSH-9", latency_ms=3),
+            SendResult(ok=True, provider_msg_id="SMS-9", latency_ms=3),
         ],
     )
     svc, _clock, _sleeps = build_service(
-        {"email": email, "push": push}, ["email", "push"], retry_count=2
+        {"email": email, "sms": sms}, ["email", "sms"], retry_count=2
     )
-    contact = Contact(identity="u1", email="me@example.com")
+    contact = Contact(identity="u1", email="me@example.com", phone="13800001111")
     res = await svc.deliver(contact, make_msg())
     assert res.ok is True
-    assert res.channel == "push" and res.provider == "bark"
-    assert res.attempts == 4  # email 3 次 + push 1 次
-    assert res.tried == ["email", "push"]
-    assert len(email.calls) == 3 and len(push.calls) == 1
-    # push 通道 to 为 identity（Bark key 在通道配置里）
-    assert push.calls[0][0] == "u1"
+    assert res.channel == "sms" and res.provider == "tencent_sms"
+    assert res.attempts == 4  # email 3 次 + sms 1 次
+    assert res.tried == ["email", "sms"]
+    assert len(email.calls) == 3 and len(sms.calls) == 1
+    assert sms.calls[0][0] == "13800001111"
 
 
 @pytest.mark.asyncio

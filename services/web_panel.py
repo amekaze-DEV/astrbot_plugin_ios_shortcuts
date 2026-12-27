@@ -138,7 +138,6 @@ async def build_status(plugin) -> dict[str, Any]:
                 cfg.get("channels.mail_provider", "aliyun") or "aliyun"
             ),
             "sms_provider": str(cfg.get("channels.sms_provider", "none") or "none"),
-            "push_provider": str(cfg.get("channels.push_provider", "bark") or "bark"),
         },
         "issues": _issues(cfg),
         "channels": channels,
@@ -265,8 +264,8 @@ async def send_test(
         return False, "调度器未初始化，请检查插件是否已加载", {}
     payload = payload if isinstance(payload, dict) else {}
     kind = str(payload.get("kind") or "email").strip().lower()
-    if kind not in ("email", "sms", "push"):
-        return False, "kind 仅支持 email / sms / push", {}
+    if kind not in ("email", "sms"):
+        return False, "kind 仅支持 email / sms", {}
     raw_target = str(payload.get("target") or "").strip()
     normalized: str | None = None
     if kind == "email":

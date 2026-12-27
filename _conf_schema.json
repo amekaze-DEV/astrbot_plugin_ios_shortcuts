@@ -44,8 +44,8 @@
         "type": "list",
         "description": "启用的通道及投递顺序",
         "default": ["email"],
-        "options": ["email", "sms", "push"],
-        "labels": ["邮件", "短信", "Bark 推送"]
+        "options": ["email", "sms"],
+        "labels": ["邮件", "短信"]
       },
       "mail_provider": {
         "type": "string",
@@ -60,13 +60,6 @@
         "default": "none",
         "options": ["none", "aliyun", "tencent", "baidu"],
         "labels": ["不使用", "阿里云短信", "腾讯云短信", "百度智能云短信"]
-      },
-      "push_provider": {
-        "type": "string",
-        "description": "push 类推送通道（点击通知直接打开 shortcuts:// 链接）",
-        "default": "bark",
-        "options": ["none", "bark"],
-        "labels": ["不使用", "Bark（需填写 Bark Key）"]
       },
       "smtp": {
         "type": "object",
@@ -150,15 +143,6 @@
           "secret_access_key": {"type": "string", "description": "SecretAccessKey", "default": "", "secret": true},
           "signature_id": {"type": "string", "description": "签名 ID", "default": ""},
           "endpoint": {"type": "string", "description": "接入点", "default": "https://smsv3.bj.baidubce.com"}
-        }
-      },
-      "bark": {
-        "type": "object",
-        "description": "Bark 推送（点击通知直接打开 shortcuts:// 链接）",
-        "items": {
-          "server_url": {"type": "string", "description": "Bark 服务地址", "default": "https://api.day.app"},
-          "key": {"type": "string", "description": "Bark Key", "default": "", "secret": true},
-          "group": {"type": "string", "description": "分组", "default": "地图直达"}
         }
       }
     }

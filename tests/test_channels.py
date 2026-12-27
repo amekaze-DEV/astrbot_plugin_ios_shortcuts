@@ -7,10 +7,8 @@ import sys
 import types
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from astrbot_plugin_ios_shortcuts.channels import (
-    BarkChannel,
     ChannelError,
     MailAliyunChannel,
     MailTencentChannel,
@@ -614,42 +612,6 @@ async def test_mail_tencent_requires_template_and_sends_template_data(monkeypatc
     assert "高德地图" in data["subject"]
 
 
-@pytest.mark.asyncio
-async def test_bark_channel():
-    captured = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["params"] = dict(request.url.params)
-        return httpx.Response(200, json={"code": 200, "id": "PUSH-1"})
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    channel = BarkChannel(
-        {"server_url": "https://api.day.app", "key": "DEVKEY", "group": "地图直达"},
-        client=client,
-    )
-    ok, _ = await channel.health_check()
-    assert ok
-    res = await channel.send("user-1", make_msg())
-    assert res.ok is True and res.provider_msg_id == "PUSH-1"
-    assert "/DEVKEY/" in captured["url"]
-    assert captured["params"]["url"] == SHORTCUT_URL  # 点击通知直接打开 shortcuts://
-    await client.aclose()
-
-    def err_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500, text="oops")
-
-    client2 = httpx.AsyncClient(transport=httpx.MockTransport(err_handler))
-    ch2 = BarkChannel({"key": "K"}, client=client2)
-    bad = await ch2.send("user-1", make_msg())
-    assert bad.ok is False and bad.retryable is True and bad.error_kind == "network"
-    await client2.aclose()
-
-    ch3 = BarkChannel({"key": ""})
-    res3 = await ch3.send("user-1", make_msg())
-    assert res3.ok is False and res3.error_kind == "config"
-
-
 # ---------------- 通道构造器注册表（P6 扩展机制） ----------------
 
 
@@ -670,48 +632,47 @@ def test_build_channels_from_registry_and_extension():
         ("sms", "aliyun"),
         ("sms", "tencent"),
         ("sms", "baidu"),
-        ("push", "bark"),
     ):
         assert key in registered, f"未登记通道: {key}"
 
-    # 默认配置：邮件 aliyun；短信 none；Bark key 为空 → 不构建 push
+    # 默认配置：邮件 aliyun；短信 none → 仅构建 email
     default_channels = build_channels(make_config())
     assert set(default_channels) == {"email"}
     assert default_channels["email"].provider == "aliyun"
 
-    # 配置开启短信与 Bark 后自动构建
+    # 配置开启短信后自动构建
     cfg2 = make_config(
         channels__sms_provider="tencent",
         channels__sms_common__sign_name="地图直达",
         channels__sms_common__template_id="1110",
         channels__sms_tencent__sdk_app_id="2400666",
-        channels__bark__key="DEVKEY",
     )
     built = build_channels(cfg2)
-    assert set(built) == {"email", "sms", "push"}
+    assert set(built) == {"email", "sms"}
     assert built["sms"].provider == "tencent"
-    assert built["push"].provider == "bark"
 
-    # 扩展：新增一个 push 通道，仅需继承 Channel + @register_channel，不改核心代码
-    @register_channel("push", "ntfy_test")
+    # 扩展：新增一个自定义 kind 通道，仅需继承 Channel + @register_channel，不改核心代码
+    @register_channel("webhook", "ntfy_test")
     def _build_ntfy(config, *, timeout=12.0):
         topic = str(dig_config(config, "channels", "ntfy_topic", default="") or "")
         if not topic:
             return None
-        return FakeChannel(name="ntfy", provider="ntfy_test", kind="push")
+        return FakeChannel(name="ntfy", provider="ntfy_test", kind="webhook")
 
     try:
         cfg3 = make_config(
-            channels__push_provider="ntfy_test", channels__ntfy_topic="mytopic"
+            channels__webhook_provider="ntfy_test", channels__ntfy_topic="mytopic"
         )
         extended = build_channels(cfg3)
-        assert "push" in extended and extended["push"].provider == "ntfy_test"
-        assert ("push", "ntfy_test") in registered_channels()
+        assert "webhook" in extended and extended["webhook"].provider == "ntfy_test"
+        assert ("webhook", "ntfy_test") in registered_channels()
         # 未配置 topic → 构造器返回 None → 不构建
-        cfg4 = make_config(channels__push_provider="ntfy_test")
-        assert "push" not in build_channels(cfg4)
-        # push_provider=none 时即使有 bark key 也不构建
-        cfg5 = make_config(channels__push_provider="none", channels__bark__key="DEVKEY")
-        assert "push" not in build_channels(cfg5)
+        cfg4 = make_config(channels__webhook_provider="ntfy_test")
+        assert "webhook" not in build_channels(cfg4)
+        # provider=none 时即使配置了 topic 也不构建
+        cfg5 = make_config(
+            channels__webhook_provider="none", channels__ntfy_topic="mytopic"
+        )
+        assert "webhook" not in build_channels(cfg5)
     finally:
-        _CHANNEL_BUILDERS.pop(("push", "ntfy_test"), None)
+        _CHANNEL_BUILDERS.pop(("webhook", "ntfy_test"), None)

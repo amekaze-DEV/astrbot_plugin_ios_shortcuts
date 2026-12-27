@@ -245,7 +245,7 @@ class IosShortcutsPlugin(Star):
                 pass
 
         enabled = self.cfg.get_list("channels.enabled", ["email"])
-        order = [k for k in enabled if k in ("email", "sms", "push")]
+        order = [k for k in enabled if k in ("email", "sms")]
         limiter = RateLimiter(
             daily_limit=self.cfg.get_int("security.daily_limit", 200),
             user_daily_limit=self.cfg.get_int("security.user_daily_limit", 30),
@@ -809,13 +809,13 @@ class IosShortcutsPlugin(Star):
         """向管理员自己绑定的地址发送一条测试消息，用于验证通道配置是否可用（仅管理员）。
 
         Args:
-            kind(string): 通道类型：email（默认）/ sms / push
+            kind(string): 通道类型：email（默认）/ sms
         """
         if not self._is_admin(event):
             return "⛔ 仅管理员可以测试通道。"
         k = (kind or "email").strip().lower()
-        if k not in ("email", "sms", "push"):
-            return "kind 仅支持 email / sms / push"
+        if k not in ("email", "sms"):
+            return "kind 仅支持 email / sms"
         if k not in self.channels:
             return f"通道 {k} 未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_provider 等。"
         identity = self._identity(event)

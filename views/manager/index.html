@@ -211,14 +211,7 @@
           </select>
         </div>
       </div>
-      <div class="row3">
-        <div class="field">
-          <label for="q-push">推送通道</label>
-          <select id="q-push">
-            <option value="bark">Bark（免费）</option>
-            <option value="none">不使用</option>
-          </select>
-        </div>
+      <div class="row">
         <div class="field">
           <label for="q-daily">每日发送上限</label>
           <input id="q-daily" type="number" min="0" />
@@ -252,9 +245,8 @@
           <select id="t-kind" style="width: 108px; flex: 0 0 auto">
             <option value="email">邮件</option>
             <option value="sms">短信</option>
-            <option value="push">Bark 推送</option>
           </select>
-          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱或手机号（Bark 可留空）" />
+          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱或手机号" />
           <button id="btn-test" class="btn" type="button">发送测试</button>
         </div>
         <p id="test-result" class="muted" style="margin-top: 8px"></p>
@@ -292,7 +284,7 @@
 
     <section class="card span2">
       <h2>高级配置 <span class="tag">敏感字段已脱敏</span></h2>
-      <p class="section-hint">填写任意配置路径（如 channels.mail_aliyun.access_key_id、channels.mail_aliyun.access_key_secret、channels.mail_aliyun.account_name、channels.smtp.host、channels.bark.key 等）。密钥字段回显为 <code>***</code>，提交 <code>***</code> 视为不修改。</p>
+      <p class="section-hint">填写任意配置路径（如 channels.mail_aliyun.access_key_id、channels.mail_aliyun.access_key_secret、channels.mail_aliyun.account_name、channels.smtp.host 等）。密钥字段回显为 <code>***</code>，提交 <code>***</code> 视为不修改。</p>
       <div class="inline" style="margin-bottom: 10px">
         <input id="adv-path" class="grow" type="text" placeholder="配置路径，例如 channels.mail_aliyun.access_key_id" />
         <input id="adv-value" class="grow" type="text" placeholder="新值（布尔用 true/false，列表用逗号分隔或 JSON 数组）" />
@@ -338,7 +330,7 @@
     el.className = "pill " + cls;
   }
 
-  var KIND_LABEL = { email: "邮件", sms: "短信", push: "推送" };
+  var KIND_LABEL = { email: "邮件", sms: "短信" };
   var BREAKER_LABEL = { closed: "正常", open: "熔断中", half_open: "半开试探" };
 
   function fillQuick(cfg, p) {
@@ -352,7 +344,6 @@
     set("q-app", p.default_app || sc.default_app || "auto");
     set("q-mail", ch.mail_provider || "aliyun");
     set("q-sms", ch.sms_provider || "none");
-    set("q-push", ch.push_provider || "bark");
     set("q-daily", sec.daily_limit);
     set("q-cooldown", sec.cooldown_seconds);
     check("q-auto", sec.auto_trigger);
@@ -489,8 +480,7 @@
         "security.daily_limit": Number($("q-daily").value || 0),
         "security.cooldown_seconds": Number($("q-cooldown").value || 0),
         "channels.mail_provider": $("q-mail").value,
-        "channels.sms_provider": $("q-sms").value,
-        "channels.push_provider": $("q-push").value
+        "channels.sms_provider": $("q-sms").value
       };
       var res = await bridge.apiPost("config", { updates: updates });
       var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
@@ -618,7 +608,7 @@
     $("btn-test").addEventListener("click", sendTest);
     $("btn-rule-reload").addEventListener("click", function () { ruleAction("reload", null); });
     $("t-kind").addEventListener("change", function () {
-      $("t-target").placeholder = this.value === "push" ? "Bark 无需填写" : (this.value === "sms" ? "11 位手机号" : "测试收件邮箱");
+      $("t-target").placeholder = this.value === "sms" ? "11 位手机号" : "测试收件邮箱";
     });
   }
 

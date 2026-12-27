@@ -174,7 +174,7 @@ def test_set_get_unset_and_coercion():
     assert mgr.set("security.daily_limit", "50") == 50
     assert mgr.set("advanced.http_timeout_seconds", "6.5") == 6.5
     assert mgr.set("security.auto_trigger", "false") is False
-    assert mgr.set("channels.enabled", "email,push") == ["email", "push"]
+    assert mgr.set("channels.enabled", "email,sms") == ["email", "sms"]
     assert mgr.set("channels.enabled", '["email"]') == ["email"]
 
     with pytest.raises(ValueError):

@@ -68,8 +68,6 @@ class Contact:
             return self.email or None
         if kind == "sms":
             return self.phone or None
-        if kind == "push":
-            return self.identity or "default"
         return None
 
     def describe(self, kind: str) -> str:
@@ -77,7 +75,7 @@ class Contact:
             return mask_phone(self.phone)
         if kind == "email":
             return mask_email(self.email)
-        return self.identity or "Bark 设备"
+        return self.identity or "未绑定"
 
 
 @dataclass

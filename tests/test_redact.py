@@ -36,7 +36,7 @@ def test_mask_secret_and_target():
     assert mask_secret(None) == ""
     assert mask_target("email", "me@qq.com") == "m***@qq.com"
     assert mask_target("sms", "13800001111") == "138****1111"
-    assert mask_target("push", "some-id") == "some-id"
+    assert mask_target(None, "some-id") == "some-id"
 
 
 def test_redact_text_finds_contacts_in_free_text():

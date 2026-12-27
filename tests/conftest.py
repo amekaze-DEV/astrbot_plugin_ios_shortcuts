@@ -81,11 +81,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
                 "signature_id": "",
                 "endpoint": "https://smsv3.bj.baidubce.com",
             },
-            "bark": {
-                "server_url": "https://api.day.app",
-                "key": "",
-                "group": "地图直达",
-            },
         },
         "security": {
             "admin_ids": ["admin-1"],

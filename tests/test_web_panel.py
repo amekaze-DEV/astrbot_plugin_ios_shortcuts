@@ -181,7 +181,7 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
                 "updates": {
                     "security.daily_limit": 50,
                     "security.auto_trigger": False,
-                    "channels.push_provider": "none",
+                    "channels.sms_provider": "none",
                 }
             },
         )
@@ -189,7 +189,7 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
         assert set(data["updated"]) == {
             "security.daily_limit",
             "security.auto_trigger",
-            "channels.push_provider",
+            "channels.sms_provider",
         }
         assert plugin.cfg.get("security.daily_limit") == 50
         assert plugin.cfg.get("security.auto_trigger") is False

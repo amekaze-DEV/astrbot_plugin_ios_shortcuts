@@ -1,4 +1,4 @@
-"""channels 包：通道接口、邮件/短信/推送通道实现与工厂函数。"""
+"""channels 包：通道接口、邮件/短信通道实现与工厂函数。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from .base import (
 )
 from .mail_aliyun import MailAliyunChannel
 from .mail_tencent import MailTencentChannel
-from .push_bark import BarkChannel
 from .sms_aliyun import SmsAliyunChannel
 from .sms_baidu import SmsBaiduChannel
 from .sms_common import SmsChannelBase
@@ -37,9 +36,8 @@ _DISCOVERED = False
 _PROVIDER_FIELD = {
     "email": "mail_provider",
     "sms": "sms_provider",
-    "push": "push_provider",
 }
-_PROVIDER_DEFAULT = {"email": "aliyun", "sms": "none", "push": "bark"}
+_PROVIDER_DEFAULT = {"email": "aliyun", "sms": "none"}
 
 
 def _discover_channel_modules() -> None:
@@ -56,11 +54,11 @@ def _discover_channel_modules() -> None:
 
 
 def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
-    """按配置构建当前启用的通道实例（按 kind 索引：email / sms / push）。
+    """按配置构建当前启用的通道实例（按 kind 索引：email / sms）。
 
     新增通道：继承 Channel 并用 ``@register_channel(kind, provider)`` 登记构造器即可，
-    本函数依据 channels.mail_provider / channels.sms_provider / channels.push_provider 自动选择；
-    构造器返回 None 表示该配置下未启用（如 Bark key 为空）。
+    本函数依据 channels.mail_provider / channels.sms_provider 等 ``<kind>_provider`` 字段自动选择；
+    构造器返回 None 表示该配置下未启用。
     """
     _discover_channel_modules()
     channels: dict[str, Channel] = {}
@@ -80,7 +78,6 @@ def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
 
 __all__ = [
     "ERROR_KINDS",
-    "BarkChannel",
     "Channel",
     "ChannelError",
     "MailAliyunChannel",
