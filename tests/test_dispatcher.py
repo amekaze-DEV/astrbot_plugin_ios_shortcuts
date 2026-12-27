@@ -147,6 +147,24 @@ async def test_handle_text_success_generates_url_and_sends(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_baidu_and_qqmap_email_body_keep_same_nav_style(tmp_path):
+    cases = [
+        ("百度地图 导航到天安门 116.3975,39.9087", "baidumap://map/navi?"),
+        ("腾讯地图 导航到西湖 120.149,30.247", "qqmap://map/routeplan?"),
+    ]
+    for i, (text, prefix) in enumerate(cases):
+        rig = Rig(tmp_path / f"case{i}")
+        await rig.bind()
+        out = await rig.dispatcher.handle_text(text, IDENTITY)
+        assert out.delivery is not None and out.delivery.ok
+        msg = rig.channel.calls[0][1]
+        assert msg.url.startswith(prefix)
+        # 正文范式与高德一致：同一行「导航到 URL」，无其他字符
+        assert msg.text == f"导航到 {msg.url}"
+        assert msg.url_label == "导航到"
+
+
+@pytest.mark.asyncio
 async def test_handle_text_short_link_resolution(tmp_path):
     final = "https://wb.amap.com/?p=B0FF,30.247,120.149,%E8%A5%BF%E6%B9%96,%E6%9D%AD%E5%B7%9E,310000"
     resolver = FakeResolver({"https://surl.amap.com/abc": final})

@@ -174,6 +174,48 @@ def test_cross_app_links_convert_coordinates():
     assert _query(blinks["baidu"])["location"] == [f"{blat},{blng}"]
 
 
+def test_baidu_nav_uses_mode_specific_official_endpoints():
+    coord = Coord(39.9087, 116.3975, "bd09")
+    walk = Intent("nav", "baidu", "天安门", to=coord, mode="walk")
+    url = contract.build_deep_links(walk)["baidu"]
+    assert url.startswith("baidumap://map/walknavi?")
+    qw = _query(url)
+    assert qw["destination"] == ["39.9087,116.3975"]
+    assert qw["coord_type"] == ["bd09ll"] and qw["src"] == ["astrbot"]
+
+    ride = Intent("nav", "baidu", "天安门", to=coord, mode="ride")
+    rurl = contract.build_deep_links(ride)["baidu"]
+    assert rurl.startswith("baidumap://map/ridenavi?")
+    qr = _query(rurl)
+    assert qr["destination"] == ["39.9087,116.3975"]
+    assert qr["coord_type"] == ["bd09ll"]
+
+    bus = Intent("nav", "baidu", "天安门", to=coord, mode="bus")
+    bus_url = contract.build_deep_links(bus)["baidu"]
+    assert bus_url.startswith("baidumap://map/direction?")
+    qb = _query(bus_url)
+    assert qb["mode"] == ["transit"] and qb["origin"] == ["我的位置"]
+    assert qb["destination"] == ["name:天安门|latlng:39.9087,116.3975"]
+    assert qb["coord_type"] == ["bd09ll"]
+
+
+def test_qqmap_nav_type_mapping_by_mode():
+    coord = Coord(30.247, 120.149, "gcj02")
+    for mode, expected in (
+        ("car", "drive"),
+        ("bus", "bus"),
+        ("walk", "walk"),
+        ("ride", "bike"),
+    ):
+        intent = Intent("nav", "qqmap", "西湖", to=coord, mode=mode)
+        url = contract.build_deep_links(intent)["qqmap"]
+        assert url.startswith(f"qqmap://map/routeplan?type={expected}")
+        q = _query(url)
+        # 导航（起点为当前位置）：不带 fromcoord
+        assert "fromcoord" not in q
+        assert q["tocoord"] == ["30.247,120.149"] and q["to"] == ["西湖"]
+
+
 def test_primary_and_alt_links_selection():
     nav = sample_intent("nav")
     links = contract.build_deep_links(nav)
@@ -213,6 +255,8 @@ def test_contract_text_documents_deep_links_not_shortcuts():
         "iosamap://viewMap",
         "iosamap://poi",
         "baidumap://map/navi",
+        "baidumap://map/walknavi",
+        "baidumap://map/ridenavi",
         "baidumap://map/marker",
         "baidumap://map/direction",
         "qqmap://map/routeplan",

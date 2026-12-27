@@ -100,6 +100,28 @@ def _build_baidu(
             f"&coord_type=bd09ll&src={SOURCE_APP}"
         )
     if intent.type == "nav":
+        # 百度 iOS 官方指南按出行方式拆分导航入口：驾车 navi / 步行 walknavi / 骑行 ridenavi
+        if mode == "walk":
+            return (
+                f"baidumap://map/walknavi?destination={to[0]},{to[1]}"
+                f"&coord_type=bd09ll&src={SOURCE_APP}"
+            )
+        if mode == "ride":
+            return (
+                f"baidumap://map/ridenavi?destination={to[0]},{to[1]}"
+                f"&coord_type=bd09ll&src={SOURCE_APP}"
+            )
+        if mode == "bus":
+            # 公交无独立导航入口：走官方路线规划 direction（mode=transit），起点为我的位置
+            dest = (
+                f"name:{name}|latlng:{to[0]},{to[1]}"
+                if name
+                else f"latlng:{to[0]},{to[1]}"
+            )
+            return (
+                f"baidumap://map/direction?origin={_q('我的位置')}"
+                f"&destination={_q(dest)}&mode=transit&coord_type=bd09ll&src={SOURCE_APP}"
+            )
         return (
             f"baidumap://map/navi?location={to[0]},{to[1]}"
             f"&coord_type=bd09ll&type=BLK&src={SOURCE_APP}"
@@ -183,7 +205,10 @@ def build_contract_text() -> str:
    搜索: iosamap://poi?sourceApplication={SOURCE_APP}&name={{name}}&dev=0
 
 2) 百度地图（iOS Scheme: baidumap，本插件统一换算为 BD-09 并传 coord_type=bd09ll）
-   导航: baidumap://map/navi?location={{lat}},{{lng}}&coord_type=bd09ll&type=BLK&src={SOURCE_APP}
+   导航（驾车）: baidumap://map/navi?location={{lat}},{{lng}}&coord_type=bd09ll&type=BLK&src={SOURCE_APP}
+   导航（步行）: baidumap://map/walknavi?destination={{lat}},{{lng}}&coord_type=bd09ll&src={SOURCE_APP}
+   导航（骑行）: baidumap://map/ridenavi?destination={{lat}},{{lng}}&coord_type=bd09ll&src={SOURCE_APP}
+   导航（公交）: baidumap://map/direction?origin=我的位置&destination={{name:终点|latlng:lat,lng}}&mode=transit&coord_type=bd09ll&src={SOURCE_APP}
    路线: baidumap://map/direction?origin={{latlng:lat,lng 或 我的位置}}&destination={{name:终点|latlng:lat,lng}}&mode=driving&coord_type=bd09ll&src={SOURCE_APP}
          （mode: driving 驾车 / walking 步行 / transit 公交 / riding 骑行）
    标注: baidumap://map/marker?location={{lat}},{{lng}}&title={{name}}&content={{addr}}&coord_type=bd09ll&src={SOURCE_APP}
