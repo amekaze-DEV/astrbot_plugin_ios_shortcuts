@@ -5,3 +5,8 @@ version: "0.1.0"
 author: amekaze
 category: productivity
 astrbot_version: ">=4.30,<5"
+views:
+  - name: manager
+    target: plugin_page
+    title: 地图直达管理台
+    description: 查看解析规则、通道状态与绑定用户，在线预览快捷指令 URL 并修改常用配置

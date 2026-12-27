@@ -188,6 +188,17 @@ class IosShortcutsPlugin(Star):
                 "插件初始化失败（不影响 AstrBot 启动）：%s", redact_text(str(exc))
             )
             self.disabled = True
+        # 注册管理台 Web API（供 WebUI 插件页面 views/manager 调用）
+        try:
+            from .services.web_panel import register_web_apis
+
+            routes = register_web_apis(self)
+            if routes:
+                self._log.info("管理台 Web API 已注册：%s", ", ".join(routes))
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning(
+                "注册管理台 Web API 失败：%s", redact_text(str(exc))[:150]
+            )
         self._initialized = True
         self._log.info(
             "iOS 快捷指令插件初始化完成：通道=%s，规则=%s",

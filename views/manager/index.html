@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>地图直达 · 管理台</title>
+<style>
+  :root {
+    --bg: var(--astrbot-color-background, #f5f6f8);
+    --surface: var(--astrbot-color-surface, #ffffff);
+    --text: var(--astrbot-color-text, #1b1c1d);
+    --muted: var(--astrbot-color-text-secondary, #5f6b7a);
+    --primary: var(--astrbot-color-primary, #3c96ca);
+    --border: var(--astrbot-color-border, #d9dde3);
+    --error: var(--astrbot-color-error, #d93025);
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: rgba(26, 127, 55, .14); color: #1a7f37; }
+  .pill.warn { background: rgba(180, 100, 0, .16); color: #9a5b00; }
+  .pill.err { background: rgba(217, 48, 37, .14); color: #b3261e; }
+  .pill.info { background: rgba(60, 150, 202, .16); color: #1e6f9f; }
+  html[data-theme="dark"] .pill.ok { color: #6fdc8c; }
+  html[data-theme="dark"] .pill.warn { color: #f5c26b; }
+  html[data-theme="dark"] .pill.err { color: #ff8a80; }
+  html[data-theme="dark"] .pill.info { color: #7cc4ec; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+    min-width: 0;
+  }
+  .span2 { grid-column: 1 / -1; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } .span2 { grid-column: auto; } }
+  .banner { border: 1px solid rgba(217, 48, 37, .35); background: rgba(217, 48, 37, .08); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; }
+  .banner ul { margin: 6px 0 0 18px; padding: 0; }
+  .banner.warn { border-color: rgba(180, 100, 0, .35); background: rgba(180, 100, 0, .10); }
+  .hidden { display: none !important; }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    line-height: 1.4;
+  }
+  .btn:hover { border-color: var(--primary); color: var(--primary); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.06); color: #fff; }
+  .btn.danger { color: var(--error); }
+  .btn.sm { padding: 3px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  input[type="text"], input[type="number"], input[type="password"], select, textarea {
+    width: 100%;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font: inherit;
+    outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+  textarea { resize: vertical; min-height: 76px; }
+  textarea.url { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; min-height: 62px; }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 640px) { .row, .row3 { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
+  .field label { font-size: 12px; color: var(--muted); }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 6px 0; }
+  .check input { width: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; word-break: break-word; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+  .table-wrap { overflow-x: auto; }
+  .kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 10px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; word-break: break-all; }
+  .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .inline > * { flex: 0 0 auto; }
+  .inline .grow { flex: 1 1 160px; min-width: 0; }
+  .result { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 12px; }
+  .links { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  .links div { word-break: break-all; margin-bottom: 4px; }
+  pre {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    overflow: auto;
+    max-height: 300px;
+    font-size: 12px;
+    margin: 8px 0 0;
+  }
+  .toast {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    max-width: min(420px, calc(100vw - 36px));
+    background: #1f2937;
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+    font-size: 13px;
+    z-index: 99;
+    white-space: pre-wrap;
+  }
+  .toast.err { background: #b3261e; }
+  .toast.ok { background: #1a7f37; }
+  .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+  .section-hint { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: currentColor; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); margin-left: 6px; }
+  .loading { padding: 28px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div>
+      <h1>地图直达 · 管理台</h1>
+      <p id="subtitle" class="muted">正在加载插件状态…</p>
+    </div>
+    <div class="top-actions">
+      <span id="status-pill" class="pill info">加载中</span>
+      <button id="btn-refresh" class="btn" type="button">刷新</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main class="grid">
+    <section class="card span2">
+      <h2>解析预览 <span class="tag">不发送，仅预览</span></h2>
+      <p class="section-hint">粘贴高德 / 百度 / 腾讯地图分享链接或文本，查看统一 Intent、快捷指令 URL 与三家 iOS 深链写法。</p>
+      <div class="field">
+        <textarea id="parse-input" placeholder="例如：高德地图 导航到灵隐寺 120.149,30.247&#10;或 https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"></textarea>
+      </div>
+      <div class="inline">
+        <button id="btn-parse" class="btn primary" type="button">解析预览</button>
+        <button id="btn-parse-clear" class="btn" type="button">清空</button>
+      </div>
+      <div id="parse-result" class="result hidden"></div>
+    </section>
+
+    <section class="card">
+      <h2>快速配置</h2>
+      <p class="section-hint">修改常用项并立即校验、热重载；密钥与凭证请在右下角「高级配置」填写。</p>
+      <div class="row">
+        <div class="field">
+          <label for="q-name">捷径名称（需与 iPhone 快捷指令同名）</label>
+          <input id="q-name" type="text" maxlength="64" />
+        </div>
+        <div class="field">
+          <label for="q-mode">默认出行方式</label>
+          <select id="q-mode">
+            <option value="car">驾车</option>
+            <option value="walk">步行</option>
+            <option value="ride">骑行</option>
+            <option value="bus">公交</option>
+          </select>
+        </div>
+      </div>
+      <div class="row3">
+        <div class="field">
+          <label for="q-app">默认地图 App</label>
+          <select id="q-app">
+            <option value="auto">自动</option>
+            <option value="amap">高德</option>
+            <option value="baidu">百度</option>
+            <option value="qqmap">腾讯</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="q-mail">邮件服务商</label>
+          <select id="q-mail">
+            <option value="aliyun">阿里云 DirectMail</option>
+            <option value="tencent">腾讯云 SES</option>
+            <option value="smtp">通用 SMTP</option>
+            <option value="none">不使用</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="q-sms">短信服务商（仅提醒，不能带链接）</label>
+          <select id="q-sms">
+            <option value="none">不使用</option>
+            <option value="aliyun">阿里云短信</option>
+            <option value="tencent">腾讯云短信</option>
+            <option value="baidu">百度智能云短信</option>
+          </select>
+        </div>
+      </div>
+      <div class="row3">
+        <div class="field">
+          <label for="q-push">推送通道</label>
+          <select id="q-push">
+            <option value="bark">Bark（免费）</option>
+            <option value="none">不使用</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="q-daily">每日发送上限</label>
+          <input id="q-daily" type="number" min="0" />
+        </div>
+        <div class="field">
+          <label for="q-cooldown">单用户冷却（秒）</label>
+          <input id="q-cooldown" type="number" min="0" />
+        </div>
+      </div>
+      <div class="inline" style="margin-bottom: 8px">
+        <label class="check"><input id="q-auto" type="checkbox" /> 自动触发发送</label>
+        <label class="check"><input id="q-group" type="checkbox" /> 响应群聊消息</label>
+      </div>
+      <button id="btn-save-quick" class="btn primary" type="button">保存快速配置</button>
+    </section>
+
+    <section class="card">
+      <h2>通道状态</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>类型</th><th>服务商</th><th>自检</th><th>熔断</th><th>成功 / 失败</th><th>最近成功</th><th>最近失败</th></tr>
+          </thead>
+          <tbody id="channels-body"></tbody>
+        </table>
+      </div>
+      <div id="channels-empty" class="empty hidden">未构建任何投递通道（可在快速配置选择邮件服务商并填写凭证）。</div>
+      <div class="result">
+        <h2 style="margin-bottom: 8px">发送测试消息</h2>
+        <div class="inline">
+          <select id="t-kind" style="width: 108px; flex: 0 0 auto">
+            <option value="email">邮件</option>
+            <option value="sms">短信</option>
+            <option value="push">Bark 推送</option>
+          </select>
+          <input id="t-target" class="grow" type="text" placeholder="测试收件邮箱或手机号（Bark 可留空）" />
+          <button id="btn-test" class="btn" type="button">发送测试</button>
+        </div>
+        <p id="test-result" class="muted" style="margin-top: 8px"></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>解析规则 <span class="tag" id="rules-count"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>规则名</th><th>优先级</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="rules-body"></tbody>
+        </table>
+      </div>
+      <div class="inline" style="margin-top: 10px">
+        <button id="btn-rule-reload" class="btn" type="button">热重载规则</button>
+        <span class="muted">新增 rules/*.py 或声明式规则后，点此或重启生效。</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>已绑定用户 <span class="tag" id="bindings-count"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>用户标识</th><th>绑定（脱敏）</th><th>捷径名覆盖</th><th>更新时间</th></tr></thead>
+          <tbody id="bindings-body"></tbody>
+        </table>
+      </div>
+      <div id="bindings-empty" class="empty hidden">暂无绑定用户（用户在 IM 发送 /sc bind 你的邮箱 完成绑定）。</div>
+      <div id="alerts-wrap" class="result hidden">
+        <h2 style="margin-bottom: 8px">最近告警</h2>
+        <div id="alerts-list" class="muted"></div>
+      </div>
+    </section>
+
+    <section class="card span2">
+      <h2>高级配置 <span class="tag">敏感字段已脱敏</span></h2>
+      <p class="section-hint">填写任意配置路径（如 channels.mail_aliyun.access_key_id、channels.mail_aliyun.access_key_secret、channels.mail_aliyun.account_name、channels.smtp.host、channels.bark.key 等）。密钥字段回显为 <code>***</code>，提交 <code>***</code> 视为不修改。</p>
+      <div class="inline" style="margin-bottom: 10px">
+        <input id="adv-path" class="grow" type="text" placeholder="配置路径，例如 channels.mail_aliyun.access_key_id" />
+        <input id="adv-value" class="grow" type="text" placeholder="新值（布尔用 true/false，列表用逗号分隔或 JSON 数组）" />
+        <button id="btn-save-adv" class="btn primary" type="button">保存单项</button>
+      </div>
+      <pre id="config-json">加载中…</pre>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/api/plugin/page/bridge-sdk.js"></script>
+<script>
+(function () {
+  "use strict";
+  var bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { data: null, refreshing: false };
+  var toastTimer = null;
+
+  function esc(value) {
+    return String(value === null || value === undefined ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function toast(message, kind) {
+    var el = $("toast");
+    el.textContent = String(message || "");
+    el.className = "toast" + (kind ? " " + kind : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast hidden"; }, kind === "err" ? 5200 : 3200);
+  }
+
+  function errMessage(err) {
+    if (!err) return "未知错误";
+    return String(err.message || err).slice(0, 300);
+  }
+
+  function pill(text, cls) {
+    var el = $("status-pill");
+    el.textContent = text;
+    el.className = "pill " + cls;
+  }
+
+  var KIND_LABEL = { email: "邮件", sms: "短信", push: "推送" };
+  var BREAKER_LABEL = { closed: "正常", open: "熔断中", half_open: "半开试探" };
+
+  function fillQuick(cfg, p) {
+    var sc = cfg.shortcut || {};
+    var sec = cfg.security || {};
+    var ch = cfg.channels || {};
+    function set(id, value) { var el = $(id); if (el && document.activeElement !== el) el.value = value === null || value === undefined ? "" : value; }
+    function check(id, value) { var el = $(id); if (el && document.activeElement !== el) el.checked = !!value; }
+    set("q-name", sc.name || p.shortcut_name || "");
+    set("q-mode", p.default_mode || sc.default_mode || "car");
+    set("q-app", p.default_app || sc.default_app || "auto");
+    set("q-mail", ch.mail_provider || "aliyun");
+    set("q-sms", ch.sms_provider || "none");
+    set("q-push", ch.push_provider || "bark");
+    set("q-daily", sec.daily_limit);
+    set("q-cooldown", sec.cooldown_seconds);
+    check("q-auto", sec.auto_trigger);
+    check("q-group", sec.group_enabled);
+  }
+
+  function renderBanner(issues) {
+    var el = $("banner");
+    if (!issues || !issues.length) { el.className = "banner hidden"; el.innerHTML = ""; return; }
+    var errors = issues.filter(function (i) { return i.level === "error"; });
+    var warns = issues.filter(function (i) { return i.level !== "error"; });
+    el.className = "banner" + (errors.length ? "" : " warn");
+    var html = "<strong>" + (errors.length ? "⚠️ 配置存在问题（" + errors.length + " 项错误）" : "ℹ️ 配置提醒") + "</strong><ul>";
+    issues.forEach(function (i) {
+      html += "<li><code>" + esc(i.path) + "</code>：" + esc(i.message) + "</li>";
+    });
+    html += "</ul>";
+    el.innerHTML = html;
+  }
+
+  function renderChannels(list) {
+    var body = $("channels-body");
+    if (!list || !list.length) {
+      body.innerHTML = "";
+      $("channels-empty").classList.remove("hidden");
+      return;
+    }
+    $("channels-empty").classList.add("hidden");
+    body.innerHTML = list.map(function (c) {
+      return "<tr>" +
+        "<td>" + esc(KIND_LABEL[c.kind] || c.kind) + "</td>" +
+        "<td>" + esc(c.provider) + "</td>" +
+        "<td>" + (c.healthy ? '<span class="pill ok">✅ 正常</span>' : '<span class="pill err">❌ 异常</span>') + "</td>" +
+        "<td>" + esc(BREAKER_LABEL[c.breaker] || c.breaker) + "</td>" +
+        "<td>" + esc(c.success) + " / " + esc(c.failures) + "</td>" +
+        "<td>" + esc(c.last_success_at || "—") + "</td>" +
+        "<td>" + esc(c.last_failure_at || "—") + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function renderRules(rules) {
+    var body = $("rules-body");
+    $("rules-count").textContent = "共 " + (rules || []).length + " 条";
+    body.innerHTML = (rules || []).map(function (r) {
+      var action = r.enabled ? "disable" : "enable";
+      var btnText = r.enabled ? "停用" : "启用";
+      return "<tr>" +
+        "<td>" + esc(r.name) + "</td>" +
+        "<td>" + esc(r.priority) + "</td>" +
+        "<td>" + (r.declarative ? "声明式" : "代码") + "</td>" +
+        "<td>" + (r.enabled ? '<span class="pill ok">启用</span>' : '<span class="pill warn">停用</span>') + "</td>" +
+        "<td><button class=\"btn sm\" type=\"button\" data-rule-action=\"" + action + "\" data-rule-name=\"" + esc(r.name) + "\">" + btnText + "</button></td>" +
+        "</tr>";
+    }).join("");
+    Array.prototype.forEach.call(body.querySelectorAll("[data-rule-action]"), function (btn) {
+      btn.addEventListener("click", function () {
+        ruleAction(btn.getAttribute("data-rule-action"), btn.getAttribute("data-rule-name"));
+      });
+    });
+  }
+
+  function renderBindings(list) {
+    var body = $("bindings-body");
+    $("bindings-count").textContent = (list || []).length + " 人";
+    if (!list || !list.length) {
+      body.innerHTML = "";
+      $("bindings-empty").classList.remove("hidden");
+      return;
+    }
+    $("bindings-empty").classList.add("hidden");
+    body.innerHTML = list.map(function (b) {
+      return "<tr>" +
+        "<td>" + esc(b.identity) + "</td>" +
+        "<td>" + esc(b.summary) + (b.bound ? "" : ' <span class="pill warn">未验证</span>') + "</td>" +
+        "<td>" + esc(b.shortcut_name || "—") + "</td>" +
+        "<td>" + esc(b.updated_at || "—") + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function renderAlerts(alerts) {
+    var wrap = $("alerts-wrap");
+    if (!alerts || !alerts.length) { wrap.classList.add("hidden"); return; }
+    wrap.classList.remove("hidden");
+    $("alerts-list").innerHTML = alerts.map(function (a) {
+      return "<div>[" + esc(a.at || "") + "] " + esc(a.message) + "</div>";
+    }).join("");
+  }
+
+  function render(data) {
+    state.data = data;
+    var p = data.plugin || {};
+    $("subtitle").textContent = "v" + (p.version || "") + " · 捷径「" + (p.shortcut_name || "未命名") + "」 · 通道顺序 " + ((data.channel_order || []).join(" → ") || "—");
+    if (p.disabled) {
+      pill("禁用态（待补配置）", "warn");
+    } else {
+      pill("运行正常", "ok");
+    }
+    renderBanner(data.issues || []);
+    fillQuick(data.config || {}, p);
+    renderChannels(data.channels || []);
+    renderRules(data.rules || []);
+    renderBindings(data.bindings || []);
+    renderAlerts(data.alerts || []);
+    $("config-json").textContent = JSON.stringify(data.config || {}, null, 2);
+  }
+
+  async function refresh(silent) {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    try {
+      var data = await bridge.apiGet("status");
+      render(data || {});
+      if (!silent) toast("已刷新", "ok");
+    } catch (err) {
+      pill("加载失败", "err");
+      toast("加载状态失败：" + errMessage(err), "err");
+    } finally {
+      state.refreshing = false;
+    }
+  }
+
+  async function saveQuick() {
+    var btn = $("btn-save-quick");
+    btn.disabled = true;
+    try {
+      var updates = {
+        "shortcut.name": $("q-name").value.trim(),
+        "shortcut.default_app": $("q-app").value,
+        "shortcut.default_mode": $("q-mode").value,
+        "security.auto_trigger": $("q-auto").checked,
+        "security.group_enabled": $("q-group").checked,
+        "security.daily_limit": Number($("q-daily").value || 0),
+        "security.cooldown_seconds": Number($("q-cooldown").value || 0),
+        "channels.mail_provider": $("q-mail").value,
+        "channels.sms_provider": $("q-sms").value,
+        "channels.push_provider": $("q-push").value
+      };
+      var res = await bridge.apiPost("config", { updates: updates });
+      var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
+      toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误，请检查横幅提示）" : ""), errs.length ? "err" : "ok");
+      await refresh(true);
+    } catch (err) {
+      toast("保存失败：" + errMessage(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function saveAdvanced() {
+    var path = $("adv-path").value.trim();
+    var value = $("adv-value").value;
+    if (!path) { toast("请填写配置路径", "err"); return; }
+    var btn = $("btn-save-adv");
+    btn.disabled = true;
+    try {
+      var res = await bridge.apiPost("config", { path: path, value: value });
+      var errs = (res.issues || []).filter(function (i) { return i.level === "error"; });
+      toast((res.message || "已保存") + (errs.length ? "（仍有 " + errs.length + " 项配置错误）" : ""), errs.length ? "err" : "ok");
+      $("adv-value").value = "";
+      await refresh(true);
+    } catch (err) {
+      toast("保存失败：" + errMessage(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function parsePreview() {
+    var text = $("parse-input").value.trim();
+    if (!text) { toast("请先粘贴地图分享文本或链接", "err"); return; }
+    var btn = $("btn-parse");
+    btn.disabled = true;
+    try {
+      var res = await bridge.apiPost("parse", { text: text });
+      var it = res.intent || {};
+      var to = it.to ? it.to.lat + "," + it.to.lng + " [" + it.to.sys + "]" : "—（无坐标，将降级为名称搜索）";
+      var frm = it.from ? it.from.lat + "," + it.from.lng + " [" + it.from.sys + "]" : "—";
+      var links = res.deep_links || {};
+      var html = '<dl class="kv">' +
+        "<dt>命中规则</dt><dd>" + esc(res.rule || "—") + "</dd>" +
+        "<dt>类型 / App</dt><dd>" + esc(it.type) + " / " + esc(it.app) + "</dd>" +
+        "<dt>名称</dt><dd>" + esc(it.name || "—") + "</dd>" +
+        "<dt>地址</dt><dd>" + esc(it.addr || "—") + "</dd>" +
+        "<dt>目的地</dt><dd>" + esc(to) + "</dd>" +
+        "<dt>起点</dt><dd>" + esc(frm) + "</dd>" +
+        "<dt>出行方式</dt><dd>" + esc(it.mode || "—") + "</dd>" +
+        "</dl>" +
+        '<div class="field" style="margin-top: 10px"><label>快捷指令 URL（shortcuts://run-shortcut…）</label>' +
+        '<textarea id="parse-url" class="url" readonly>' + esc(res.url || "") + "</textarea></div>" +
+        '<div class="inline" style="margin-bottom: 8px"><button id="btn-copy-url" class="btn sm" type="button">复制 URL</button></div>' +
+        '<div class="links">' +
+        (links.amap ? "<div>高德：<code>" + esc(links.amap) + "</code></div>" : "") +
+        (links.baidu ? "<div>百度：<code>" + esc(links.baidu) + "</code></div>" : "") +
+        (links.qqmap ? "<div>腾讯：<code>" + esc(links.qqmap) + "</code></div>" : "") +
+        "</div>";
+      var box = $("parse-result");
+      box.innerHTML = html;
+      box.classList.remove("hidden");
+      var copyBtn = $("btn-copy-url");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", async function () {
+          var ta = $("parse-url");
+          ta.select();
+          var ok = false;
+          try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+          if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(ta.value); ok = true; } catch (e2) { ok = false; }
+          }
+          toast(ok ? "已复制到剪贴板" : "复制失败，请手动全选复制", ok ? "ok" : "err");
+        });
+      }
+    } catch (err) {
+      $("parse-result").innerHTML = '<p style="color: var(--error)">解析失败：' + esc(errMessage(err)) + "</p>";
+      $("parse-result").classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function sendTest() {
+    var kind = $("t-kind").value;
+    var target = $("t-target").value.trim();
+    var btn = $("btn-test");
+    btn.disabled = true;
+    $("test-result").textContent = "发送中…";
+    try {
+      var res = await bridge.apiPost("test", { kind: kind, target: target });
+      if (res.ok) {
+        $("test-result").textContent = "✅ 已通过 " + (res.provider || kind) + " 发送（耗时 " + (res.latency_ms || 0) + "ms，尝试 " + (res.attempts || 1) + " 次）。";
+      } else {
+        $("test-result").textContent = "❌ " + (res.message || res.error || "发送失败");
+      }
+      await refresh(true);
+    } catch (err) {
+      $("test-result").textContent = "❌ " + errMessage(err);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function ruleAction(action, name) {
+    try {
+      var body = name ? { action: action, name: name } : { action: action };
+      var res = await bridge.apiPost("rule", body);
+      toast(res.message || "操作成功", "ok");
+      await refresh(true);
+    } catch (err) {
+      toast("操作失败：" + errMessage(err), "err");
+    }
+  }
+
+  function bindEvents() {
+    $("btn-refresh").addEventListener("click", function () { refresh(false); });
+    $("btn-save-quick").addEventListener("click", saveQuick);
+    $("btn-save-adv").addEventListener("click", saveAdvanced);
+    $("btn-parse").addEventListener("click", parsePreview);
+    $("btn-parse-clear").addEventListener("click", function () {
+      $("parse-input").value = "";
+      $("parse-result").classList.add("hidden");
+    });
+    $("btn-test").addEventListener("click", sendTest);
+    $("btn-rule-reload").addEventListener("click", function () { ruleAction("reload", null); });
+    $("t-kind").addEventListener("change", function () {
+      $("t-target").placeholder = this.value === "push" ? "Bark 无需填写" : (this.value === "sms" ? "11 位手机号" : "测试收件邮箱");
+    });
+  }
+
+  async function boot() {
+    bindEvents();
+    if (!bridge || typeof bridge.apiGet !== "function") {
+      pill("桥接不可用", "err");
+      toast("未检测到 AstrBot 插件页面桥接（请通过 WebUI 插件页面打开本页）", "err");
+      return;
+    }
+    try {
+      var ctx = await bridge.ready();
+      if (ctx && ctx.pluginName) {
+        document.title = (ctx.pageTitle || "管理台") + " · " + (ctx.displayName || ctx.pluginName);
+      }
+    } catch (err) {
+      toast("桥接初始化失败：" + errMessage(err), "err");
+    }
+    await refresh(true);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

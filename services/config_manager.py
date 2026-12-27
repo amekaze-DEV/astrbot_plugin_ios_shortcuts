@@ -271,6 +271,13 @@ class ConfigManager:
     def is_known_path(self, path: str) -> bool:
         return str(path).strip() in self._flat
 
+    def is_secret_path(self, path: str) -> bool:
+        """判断某配置项是否为密钥字段（脱敏回显为 ***，提交 *** 时视为未修改）。"""
+        p = str(path).strip()
+        field = self._flat.get(p, {})
+        leaf = p.split(".")[-1] if p else ""
+        return bool(field.get("secret") or is_secret_key(leaf))
+
     def leaf_paths(self) -> list[str]:
         return sorted(self._flat.keys())
 
