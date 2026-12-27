@@ -485,10 +485,26 @@ async def test_mail_agently_health_check_authorized():
 def test_build_channels_agently_provider():
     from astrbot_plugin_ios_shortcuts.channels import build_channels
 
-    built = build_channels(make_config(channels__mail_provider="agently"))
-    assert set(built) == {"email"}
-    assert built["email"].provider == "agently"
-    assert built["email"].name == "mail_agently"
+    built = build_channels(make_config(channels__mail_providers=["agently"]))
+    assert set(built) == {"email:agently"}
+    assert built["email:agently"].provider == "agently"
+    assert built["email:agently"].name == "mail_agently"
+
+
+def test_build_channels_multiple_mail_providers_keep_priority_order():
+    from astrbot_plugin_ios_shortcuts.channels import build_channels
+
+    built = build_channels(make_config(channels__mail_providers=["agently", "aliyun"]))
+    # 字典插入顺序即优先级顺序（list(mail_providers) 的顺序）
+    assert list(built) == ["email:agently", "email:aliyun"]
+    assert built["email:agently"].provider == "agently"
+    assert built["email:aliyun"].provider == "aliyun"
+    # 旧配置兼容：没有 mail_providers 时回退读取 mail_provider
+    legacy_cfg = make_config(channels__mail_providers=None)
+    legacy_cfg["channels"].pop("mail_providers")
+    legacy_cfg["channels"]["mail_provider"] = "tencent"
+    legacy = build_channels(legacy_cfg)
+    assert list(legacy) == ["email:tencent"]
 
 
 # ---------------- 通道构造器注册表（P6 扩展机制） ----------------
@@ -514,10 +530,10 @@ def test_build_channels_from_registry_and_extension():
     for key in (("sms", "aliyun"), ("sms", "tencent"), ("sms", "baidu")):
         assert key not in registered, f"短信通道应已移除: {key}"
 
-    # 默认配置：邮件 aliyun → 仅构建 email
+    # 默认配置：邮件 aliyun → 构建 email:aliyun
     default_channels = build_channels(make_config())
-    assert set(default_channels) == {"email"}
-    assert default_channels["email"].provider == "aliyun"
+    assert set(default_channels) == {"email:aliyun"}
+    assert default_channels["email:aliyun"].provider == "aliyun"
 
     # 扩展：新增一个自定义 kind 通道，仅需继承 Channel + @register_channel，不改核心代码
     @register_channel("webhook", "ntfy_test")

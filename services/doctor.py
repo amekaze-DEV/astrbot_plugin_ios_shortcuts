@@ -37,7 +37,7 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
     channels = getattr(plugin, "channels", {}) or {}
     if not channels:
         lines.append(
-            "   （未构建任何通道：请运行 /sc setup 或检查 channels.mail_provider）"
+            "   （未构建任何通道：请运行 /sc setup 或检查 channels.mail_providers）"
         )
     stats = delivery.stats() if delivery is not None else {}
     for kind, ch in channels.items():
@@ -57,9 +57,8 @@ async def build_doctor_report(plugin, identity: str | None = None) -> str:
         )
         if st.get("last_error"):
             lines.append(f"     最近错误:{st.get('last_error')}")
-    lines.append(
-        f"   投递顺序：{' → '.join(plugin.cfg.get_list('channels.enabled', ['email'])) or '（空）'}"
-    )
+    order = delivery.order if delivery is not None else []
+    lines.append(f"   投递顺序：{' → '.join(order) or '（空）'}")
 
     # 3) 规则
     infos = plugin.registry.list_info()

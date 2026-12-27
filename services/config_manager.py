@@ -13,6 +13,9 @@ from typing import Any
 from ..core.intent import APPS, MODES
 from ..core.redact import is_secret_key, mask_secret, redact_text
 
+# 支持的邮件服务商（与 _conf_schema.json 的 channels.mail_providers 选项一致）
+MAIL_PROVIDERS = ("aliyun", "tencent", "agently", "smtp")
+
 _SCHEMA_CACHE: dict[str, Any] | None = None
 
 
@@ -281,6 +284,86 @@ class ConfigManager:
     def leaf_paths(self) -> list[str]:
         return sorted(self._flat.keys())
 
+    # ---------- 邮件服务商 ----------
+    def mail_providers(self) -> list[str]:
+        """返回配置的邮件服务商优先级列表（保持顺序与重复项，供校验使用）。
+
+        新配置项为 channels.mail_providers（有序列表）；缺失时兼容旧单值 channels.mail_provider。
+        """
+        raw = self.get("channels.mail_providers", None)
+        if raw is None:
+            legacy = str(self.get("channels.mail_provider", "") or "").strip().lower()
+            return [legacy] if legacy and legacy != "none" else []
+        vals = self.get_list("channels.mail_providers", [])
+        out: list[str] = []
+        for item in vals:
+            p = str(item or "").strip().lower()
+            if p and p != "none":
+                out.append(p)
+        return out
+
+    def _mail_provider_field_errors(self, provider: str) -> list[tuple[str, str]]:
+        """校验单个邮件服务商的必填项/范围，返回 [(配置路径, 提示)]。"""
+        errs: list[tuple[str, str]] = []
+        if provider == "smtp":
+            for key in ("host", "from_addr"):
+                if not str(self.get(f"channels.smtp.{key}", "") or "").strip():
+                    errs.append((f"channels.smtp.{key}", "通用 SMTP 必需项不能为空"))
+            try:
+                port = int(self.get("channels.smtp.port", 465))
+                if not (1 <= port <= 65535):
+                    errs.append(("channels.smtp.port", "端口范围需为 1~65535"))
+            except (TypeError, ValueError):
+                errs.append(("channels.smtp.port", "端口必须为整数"))
+            if self.get("channels.smtp.security", "ssl") not in (
+                "ssl",
+                "starttls",
+                "none",
+            ):
+                errs.append(("channels.smtp.security", "可选值为 ssl/starttls/none"))
+        elif provider == "aliyun":
+            for key in ("access_key_id", "access_key_secret", "account_name"):
+                if not str(self.get(f"channels.mail_aliyun.{key}", "") or "").strip():
+                    errs.append(
+                        (
+                            f"channels.mail_aliyun.{key}",
+                            "阿里云 DirectMail 必需项不能为空",
+                        )
+                    )
+        elif provider == "tencent":
+            for key in (
+                "secret_id",
+                "secret_key",
+                "region",
+                "from_email_address",
+                "template_id",
+            ):
+                if not str(self.get(f"channels.mail_tencent.{key}", "") or "").strip():
+                    msg = "腾讯云 SES 必需项不能为空"
+                    if key == "template_id":
+                        msg += "（SES 默认仅支持模板发信，请到控制台申请邮件模板）"
+                    errs.append((f"channels.mail_tencent.{key}", msg))
+        elif provider == "agently":
+            try:
+                agently_timeout = int(
+                    self.get("channels.mail_agently.timeout_seconds", 25)
+                )
+                if not (5 <= agently_timeout <= 120):
+                    errs.append(
+                        (
+                            "channels.mail_agently.timeout_seconds",
+                            "Agent 邮箱发送超时需为 5~120 秒",
+                        )
+                    )
+            except (TypeError, ValueError):
+                errs.append(
+                    (
+                        "channels.mail_agently.timeout_seconds",
+                        "Agent 邮箱发送超时必须为整数",
+                    )
+                )
+        return errs
+
     # ---------- 脱敏 ----------
     @staticmethod
     def _mask_value(path: str, field: dict[str, Any], value: Any) -> Any:
@@ -360,72 +443,40 @@ class ConfigManager:
                     "未启用任何通道，自动发送不可用（/sc parse 仍可用）",
                 )
 
-        mail_provider = str(
-            self.get("channels.mail_provider", "aliyun") or "aliyun"
-        ).lower()
-        if mail_provider not in ("none", "smtp", "aliyun", "tencent", "agently"):
-            err("channels.mail_provider", "可选值为 none/smtp/aliyun/tencent/agently")
-        elif mail_provider != "none":
-            if "email" not in enabled:
-                warn(
-                    "channels.enabled",
-                    "已配置邮件服务商但 channels.enabled 未包含 email，自动发送不会使用邮件通道",
-                )
-            if mail_provider == "smtp":
-                for key in ("host", "from_addr"):
-                    if not str(self.get(f"channels.smtp.{key}", "") or "").strip():
-                        err(f"channels.smtp.{key}", "通用 SMTP 必需项不能为空")
-                try:
-                    port = int(self.get("channels.smtp.port", 465))
-                    if not (1 <= port <= 65535):
-                        err("channels.smtp.port", "端口范围需为 1~65535")
-                except (TypeError, ValueError):
-                    err("channels.smtp.port", "端口必须为整数")
-                if self.get("channels.smtp.security", "ssl") not in (
-                    "ssl",
-                    "starttls",
-                    "none",
-                ):
-                    err("channels.smtp.security", "可选值为 ssl/starttls/none")
-            elif mail_provider == "aliyun":
-                for key in ("access_key_id", "access_key_secret", "account_name"):
-                    if not str(
-                        self.get(f"channels.mail_aliyun.{key}", "") or ""
-                    ).strip():
-                        err(
-                            f"channels.mail_aliyun.{key}",
-                            "阿里云 DirectMail 必需项不能为空",
-                        )
-            elif mail_provider == "tencent":
-                for key in (
-                    "secret_id",
-                    "secret_key",
-                    "region",
-                    "from_email_address",
-                    "template_id",
-                ):
-                    if not str(
-                        self.get(f"channels.mail_tencent.{key}", "") or ""
-                    ).strip():
-                        msg = "腾讯云 SES 必需项不能为空"
-                        if key == "template_id":
-                            msg += "（SES 默认仅支持模板发信，请到控制台申请邮件模板）"
-                        err(f"channels.mail_tencent.{key}", msg)
-            elif mail_provider == "agently":
-                try:
-                    agently_timeout = int(
-                        self.get("channels.mail_agently.timeout_seconds", 25)
+        providers = self.mail_providers()
+        unknown = [p for p in providers if p not in MAIL_PROVIDERS]
+        if unknown:
+            err(
+                "channels.mail_providers",
+                f"存在未知邮件服务商: {unknown}（可选 {'/'.join(MAIL_PROVIDERS)}）",
+            )
+        dups = sorted({p for p in providers if providers.count(p) > 1})
+        if dups:
+            err("channels.mail_providers", f"邮件服务商不能重复: {dups}")
+        valid_providers = [p for p in providers if p in MAIL_PROVIDERS]
+        if not providers:
+            warn(
+                "channels.mail_providers",
+                "未配置邮件服务商，自动发送不可用（/sc parse 仍可用）",
+            )
+        elif valid_providers and "email" not in enabled:
+            warn(
+                "channels.enabled",
+                "已配置邮件服务商但 channels.enabled 未包含 email，自动发送不会使用邮件通道",
+            )
+        # 多服务商：只要有一个服务商配置完整，其余不完整的降级为提醒（发送时自动跳过/降级到下一个）
+        per_provider = {p: self._mail_provider_field_errors(p) for p in valid_providers}
+        complete = [p for p, errs in per_provider.items() if not errs]
+        for p, errs in per_provider.items():
+            for path, msg in errs:
+                if complete and p not in complete:
+                    warn(
+                        path,
+                        msg
+                        + "（该服务商暂不可用，发送时会自动跳到下一个；请补齐凭证或从 mail_providers 移除）",
                     )
-                    if not (5 <= agently_timeout <= 120):
-                        err(
-                            "channels.mail_agently.timeout_seconds",
-                            "Agent 邮箱发送超时需为 5~120 秒",
-                        )
-                except (TypeError, ValueError):
-                    err(
-                        "channels.mail_agently.timeout_seconds",
-                        "Agent 邮箱发送超时必须为整数",
-                    )
+                else:
+                    err(path, msg)
 
         # 3) 安全
         admin_ids = self.get("security.admin_ids", [])

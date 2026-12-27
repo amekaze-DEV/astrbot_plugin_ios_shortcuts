@@ -157,6 +157,10 @@ class IosShortcutsPlugin(Star):
         except Exception as exc:  # noqa: BLE001
             self._log.warning("停用规则加载失败：%s", redact_text(str(exc)))
 
+    def _email_channel_keys(self) -> list[str]:
+        """返回当前构建出的邮件通道键（email:<provider>，顺序即优先级）。"""
+        return [k for k in self.channels if k.split(":", 1)[0] == "email"]
+
     async def _alert_admin(self, text: str) -> None:
         """熔断告警：记录日志、保存最近告警（/sc doctor 展示），并尝试主动通知最近交互过的管理员会话。"""
         safe = redact_text(text)
@@ -251,7 +255,8 @@ class IosShortcutsPlugin(Star):
                 pass
 
         enabled = self.cfg.get_list("channels.enabled", ["email"])
-        order = [k for k in enabled if k == "email"]
+        # 邮件通道键为 email:<provider>，channels.mail_providers 的顺序即优先级（靠前先尝试）
+        order = [k for k in self.channels if k.split(":", 1)[0] in enabled]
         limiter = RateLimiter(
             daily_limit=self.cfg.get_int("security.daily_limit", 200),
             user_daily_limit=self.cfg.get_int("security.user_daily_limit", 30),
@@ -267,6 +272,12 @@ class IosShortcutsPlugin(Star):
         dedup = DedupCache(
             ttl_seconds=self.cfg.get_float("advanced.dedup_ttl_seconds", 300.0)
         )
+        # 重载配置时保留累计发送统计（成功/失败次数与最近时间）
+        prev_stats = (
+            self.delivery.stats()
+            if getattr(self, "delivery", None) is not None
+            else None
+        )
         self.delivery = DeliveryService(
             self.channels,
             order,
@@ -276,6 +287,7 @@ class IosShortcutsPlugin(Star):
             retry_count=self.cfg.get_int("advanced.retry_count", 2),
             send_timeout=max(6.0, timeout * 2 + 4.0),
             on_alert=self._alert_admin,
+            initial_stats=prev_stats,
         )
         self.dispatcher = Dispatcher(
             self.registry,
@@ -477,7 +489,7 @@ class IosShortcutsPlugin(Star):
         if binding is None or not binding.is_bound:
             yield event.plain_result("您还未绑定收件邮箱，请先发送：/sc bind 你的邮箱")
             return
-        if "email" not in self.channels:
+        if not self._email_channel_keys():
             yield event.plain_result(
                 "当前没有可用邮件通道，请管理员运行 /sc setup 或 /sc doctor 检查。"
             )
@@ -802,7 +814,7 @@ class IosShortcutsPlugin(Star):
         """查询 iOS 快捷指令插件的当前配置（敏感字段已脱敏，仅管理员可用）。
 
         Args:
-            path(string): 配置路径，例如 shortcut.name、channels.mail_provider、security.auto_trigger；留空返回全部脱敏配置
+            path(string): 配置路径，例如 shortcut.name、channels.mail_providers、security.auto_trigger；留空返回全部脱敏配置
         """
         if not self._is_admin(event):
             return "⛔ 仅管理员可以查询插件配置。"
@@ -816,7 +828,7 @@ class IosShortcutsPlugin(Star):
             )
         if not self.cfg.is_known_path(p):
             return (
-                f"❌ 未知配置项: {p}。常用路径：shortcut.name、shortcut.default_app、channels.mail_provider、"
+                f"❌ 未知配置项: {p}。常用路径：shortcut.name、shortcut.default_app、channels.mail_providers、"
                 "channels.enabled、security.auto_trigger、security.daily_limit、advanced.http_timeout_seconds。"
             )
         return f"{p} = {json.dumps(self.cfg.masked_value(p), ensure_ascii=False)}"
@@ -828,7 +840,7 @@ class IosShortcutsPlugin(Star):
         """修改一项 iOS 快捷指令插件配置（仅管理员）。写入前会校验并回显将被修改的字段（密钥脱敏）；需把回显告诉用户，得到确认后再次调用并传 confirm=true 才会真正写入。
 
         Args:
-            path(string): 配置路径，例如 shortcut.name、channels.mail_provider、security.auto_trigger、channels.mail_aliyun.access_key_id
+            path(string): 配置路径，例如 shortcut.name、channels.mail_providers、security.auto_trigger、channels.mail_aliyun.access_key_id
             value(string): 新的值（布尔用 true/false，列表用逗号分隔或 JSON 数组，文本按原样）
             confirm(boolean): 是否确认写入；第一次调用传 false 只做校验与回显，用户确认后第二次调用传 true
         """
@@ -857,8 +869,8 @@ class IosShortcutsPlugin(Star):
         """向管理员自己绑定的邮箱发送一条测试消息，用于验证邮件通道配置是否可用（仅管理员）。"""
         if not self._is_admin(event):
             return "⛔ 仅管理员可以测试通道。"
-        if "email" not in self.channels:
-            return f"邮件通道未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_provider 等。"
+        if not self._email_channel_keys():
+            return f"邮件通道未启用（当前可用：{', '.join(sorted(self.channels)) or '无'}）。可先用 ios_shortcuts_set_config 配置 channels.mail_providers 等。"
         identity = self._identity(event)
         result = await self.dispatcher.send_test_message(identity)
         binding = await self.binder.get_binding(identity)

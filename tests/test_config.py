@@ -18,7 +18,8 @@ def test_schema_flatten_contains_key_fields():
     schema = load_schema()
     flat = flatten_schema(schema)
     assert "shortcut.name" in flat
-    assert "channels.mail_provider" in flat
+    assert "channels.mail_providers" in flat
+    assert "channels.mail_provider" not in flat
     assert "channels.enabled" in flat
     assert "channels.mail_aliyun.access_key_secret" in flat
     assert flat["channels.mail_aliyun.access_key_secret"].get("secret") is True
@@ -51,7 +52,7 @@ def test_missing_required_fields_point_to_exact_path():
 
 
 def test_tencent_missing_template_hint():
-    cfg = make_config(channels__mail_provider="tencent")
+    cfg = make_config(channels__mail_providers=["tencent"])
     mgr = ConfigManager(cfg)
     errors = [i for i in mgr.validate() if i.level == "error"]
     tpl = [i for i in errors if i.path == "channels.mail_tencent.template_id"]
@@ -59,10 +60,10 @@ def test_tencent_missing_template_hint():
 
 
 def test_agently_provider_validation():
-    cfg = make_config(channels__mail_provider="agently")
+    cfg = make_config(channels__mail_providers=["agently"])
     assert [i for i in ConfigManager(cfg).validate() if i.level == "error"] == []
     bad = make_config(
-        channels__mail_provider="agently",
+        channels__mail_providers=["agently"],
         channels__mail_agently__timeout_seconds=1,
     )
     errors = [i for i in ConfigManager(bad).validate() if i.level == "error"]
@@ -71,13 +72,58 @@ def test_agently_provider_validation():
 
 def test_smtp_validation():
     cfg = make_config(
-        channels__mail_provider="smtp",
+        channels__mail_providers=["smtp"],
         channels__smtp__host="",
     )
     errors = [i for i in ConfigManager(cfg).validate() if i.level == "error"]
     paths = {i.path for i in errors}
     assert "channels.smtp.host" in paths
     assert "channels.smtp.from_addr" in paths
+
+
+def test_mail_providers_validation_unknown_and_duplicate():
+    cfg = make_config(channels__mail_providers=["aliyun", "gmail", "aliyun"])
+    errors = [i for i in ConfigManager(cfg).validate() if i.level == "error"]
+    texts = "\n".join(str(i) for i in errors)
+    assert "未知邮件服务商" in texts and "gmail" in texts
+    assert "不能重复" in texts
+
+
+def test_mail_providers_multi_with_backup_incomplete_downgrades_to_warning():
+    # 首选 agently 配置完整，备用 smtp 未填凭证 → 插件不应被禁用，smtp 仅提示为不可用备用
+    cfg = make_config(
+        channels__mail_providers=["agently", "smtp"],
+        channels__smtp__host="",
+    )
+    issues = ConfigManager(cfg).validate()
+    assert [i for i in issues if i.level == "error"] == []
+    warns = [i for i in issues if i.level != "error"]
+    assert any(
+        i.path == "channels.smtp.host" and "自动跳到下一个" in i.message for i in warns
+    )
+    # 列表顺序即优先级：mail_providers() 保持顺序
+    assert ConfigManager(cfg).mail_providers() == ["agently", "smtp"]
+    # 只有一个服务商且不完整 → 仍为错误（禁用态），与旧行为一致
+    only_smtp = make_config(channels__mail_providers=["smtp"], channels__smtp__host="")
+    assert any(
+        i.level == "error" and i.path == "channels.smtp.host"
+        for i in ConfigManager(only_smtp).validate()
+    )
+    # 空列表仅提醒，不禁用
+    empty = make_config(channels__mail_providers=[])
+    issues = ConfigManager(empty).validate()
+    assert [i for i in issues if i.level == "error"] == []
+    assert any(i.path == "channels.mail_providers" for i in issues)
+
+
+def test_mail_providers_legacy_single_value_fallback():
+    # 兼容旧配置 channels.mail_provider（无 mail_providers 时）
+    cfg = make_config()
+    cfg["channels"].pop("mail_providers", None)
+    cfg["channels"]["mail_provider"] = "agently"
+    mgr = ConfigManager(cfg)
+    assert mgr.mail_providers() == ["agently"]
+    assert [i for i in mgr.validate() if i.level == "error"] == []
 
 
 def test_invalid_options_and_numbers():
@@ -184,7 +230,7 @@ def test_set_get_unset_and_coercion():
     with pytest.raises(ValueError):
         mgr.set("security.daily_limit", "abc")
     with pytest.raises(ValueError):
-        mgr.set("channels.mail_provider", "gmail")
+        mgr.set("channels.mail_providers", "gmail")
     with pytest.raises(ValueError):
         mgr.set("channels.enabled", ["email", "fax"])
     with pytest.raises(ValueError):
@@ -205,7 +251,7 @@ def test_preview_change_masks_and_does_not_mutate():
     assert converted == "new-secret-123"
     assert mgr.get("channels.mail_aliyun.access_key_secret") == "super-secret-value"
     with pytest.raises(ValueError):
-        mgr.preview_change("channels.mail_provider", "unknown")
+        mgr.preview_change("channels.mail_providers", "unknown")
 
 
 @pytest.mark.asyncio

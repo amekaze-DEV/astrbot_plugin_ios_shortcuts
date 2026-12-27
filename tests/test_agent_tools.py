@@ -27,8 +27,10 @@ async def _init(p):
 
 def swap_email_channel(p):
     fake = FakeChannel()
-    p.channels["email"] = fake
+    for key in list(p.channels):
+        p.channels[key] = fake
     p.delivery._channels = p.channels
+    p.delivery._order = list(p.channels)
     return fake
 
 
@@ -101,15 +103,15 @@ async def test_set_config_requires_two_step_confirmation(plugin):
         bad_path = await plugin.ios_shortcuts_set_config(ADMIN, "foo.bar", "x", False)
         assert "❌" in bad_path and "未知配置项" in bad_path
         bad_value = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_provider", "gmail", False
+            ADMIN, "channels.mail_providers", "gmail", False
         )
         assert "❌" in bad_value and "可选" in bad_value
         bad_confirm = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_provider", "gmail", True
+            ADMIN, "channels.mail_providers", "gmail", True
         )
-        assert (
-            "❌" in bad_confirm and plugin.cfg.get("channels.mail_provider") == "aliyun"
-        )
+        assert "❌" in bad_confirm and plugin.cfg.get_list(
+            "channels.mail_providers", []
+        ) == ["aliyun"]
     finally:
         await plugin.terminate()
 
@@ -124,12 +126,12 @@ async def test_test_channel_tool(plugin):
         assert "仅管理员" in denied
 
         # 未构建邮件通道时给出明确提示
-        saved = plugin.channels.pop("email")
+        saved = plugin.channels.pop("email:aliyun")
         try:
             not_enabled = await plugin.ios_shortcuts_test_channel(ADMIN)
             assert "未启用" in not_enabled
         finally:
-            plugin.channels["email"] = saved
+            plugin.channels["email:aliyun"] = saved
 
         # 管理员绑定邮箱并替换通道后发送测试
         await plugin.binder.bind_verified(
@@ -199,19 +201,19 @@ async def test_natural_language_examples_via_tools(plugin):
     try:
         # 示例 1：“帮我把邮件通道换成腾讯云 SES，凭证我稍后填”
         step1 = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_provider", "tencent", False
+            ADMIN, "channels.mail_providers", "tencent", False
         )
-        assert "即将修改配置 channels.mail_provider" in step1
+        assert "即将修改配置 channels.mail_providers" in step1
         assert "tencent" in step1
         applied = await plugin.ios_shortcuts_set_config(
-            ADMIN, "channels.mail_provider", "tencent", True
+            ADMIN, "channels.mail_providers", "tencent", True
         )
-        assert "已更新 channels.mail_provider" in applied
+        assert "已更新 channels.mail_providers" in applied
         assert (
             "仍有错误" in applied and "channels.mail_tencent" in applied
         )  # 提示补充腾讯云凭证
-        assert plugin.cfg.get("channels.mail_provider") == "tencent"
-        assert plugin.channels["email"].provider == "tencent"
+        assert plugin.cfg.get_list("channels.mail_providers", []) == ["tencent"]
+        assert plugin.channels["email:tencent"].provider == "tencent"
         # 依次补齐凭证字段后校验通过
         for path, value in (
             ("channels.mail_tencent.secret_id", "AKID-demo"),
@@ -223,7 +225,7 @@ async def test_natural_language_examples_via_tools(plugin):
             res = await plugin.ios_shortcuts_set_config(ADMIN, path, value, True)
             assert "已更新" in res
         final_get = await plugin.ios_shortcuts_get_config(
-            ADMIN, "channels.mail_provider"
+            ADMIN, "channels.mail_providers"
         )
         assert "tencent" in final_get
         assert plugin.cfg.get("channels.mail_tencent.template_id") == "12345"

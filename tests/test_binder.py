@@ -164,6 +164,43 @@ async def test_preferences_shortcut_name_and_persistence(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_multiple_identities_can_bind_same_email(tmp_path):
+    """不同渠道（QQ / 微信等）的用户可以绑定到同一个邮箱，互不影响。"""
+    binder = Binder(JsonStore(tmp_path / "b.json"))
+    await binder.load()
+    qq = "qq:10001"
+    wechat = "wechat:wx_20002"
+
+    code_qq = await binder.request_code(qq, "email", "shared@example.com")
+    code_wx = await binder.request_code(wechat, "email", "SHARED@example.com")
+    # 两个待确认验证码独立存储，互不覆盖
+    assert binder.pending_target(qq) == ("email", "shared@example.com")
+    assert binder.pending_target(wechat) == ("email", "shared@example.com")
+    await binder.confirm_code(qq, code_qq)
+    await binder.confirm_code(wechat, code_wx)
+
+    for identity in (qq, wechat):
+        binding = await binder.get_binding(identity)
+        assert binding is not None and binding.is_bound
+        assert binding.email == "shared@example.com"
+    # 解绑其中一个用户不影响另一个
+    assert await binder.unbind(qq, "email") == ["email"]
+    after_qq = await binder.get_binding(qq)
+    after_wx = await binder.get_binding(wechat)
+    assert not after_qq.is_bound
+    assert after_wx is not None and after_wx.is_bound
+    assert after_wx.email == "shared@example.com"
+
+
+def test_contact_supports_prefixed_email_channel_kind():
+    contact = Contact(identity="u1", email="me@example.com")
+    for kind in ("email", "email:aliyun", "email:agently"):
+        assert contact.target(kind) == "me@example.com"
+        assert "me@example.com" not in contact.describe(kind)
+    assert contact.target("sms") is None
+
+
+@pytest.mark.asyncio
 async def test_store_corrupt_file_backs_up_and_resets(tmp_path):
     path = tmp_path / "bindings.json"
     path.write_text("{not valid json", encoding="utf-8")

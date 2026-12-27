@@ -294,7 +294,6 @@ class Dispatcher:
             contact,
             message,
             user_key=f"bind:{identity}",
-            order=["email"],
             bypass_dedup=True,
         )
 
@@ -325,6 +324,5 @@ class Dispatcher:
             contact,
             message,
             user_key=f"test:{identity}",
-            order=["email"],
             bypass_dedup=True,
         )

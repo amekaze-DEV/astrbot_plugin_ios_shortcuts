@@ -40,7 +40,7 @@ def preview_change(cfg: ConfigManager, path: str, value: str) -> tuple[bool, str
     except ValueError as exc:
         return False, (
             f"❌ 配置校验失败：{exc}\n"
-            "可用路径示例：shortcut.name、shortcut.default_app、channels.mail_provider、"
+            "可用路径示例：shortcut.name、shortcut.default_app、channels.mail_providers、"
             "security.auto_trigger、advanced.http_timeout_seconds。"
             "先用 ios_shortcuts_get_config 查询完整路径。"
         )

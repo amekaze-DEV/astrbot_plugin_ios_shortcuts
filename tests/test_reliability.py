@@ -84,7 +84,7 @@ async def test_unbound_user_cannot_trigger_send(make_plugin):
     await p.initialize()
     try:
         fake = FakeChannel()
-        p.channels["email"] = fake
+        p.channels["email:aliyun"] = fake
         p.delivery._channels = p.channels
         ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
         out = "\n".join(await collect(p.on_any_message(ev)))
@@ -102,7 +102,7 @@ async def test_daily_global_limit_blocks_second_send(make_plugin):
     try:
         await p.binder.bind_verified(IDENTITY, "email", "me@example.com")
         fake = FakeChannel()
-        p.channels["email"] = fake
+        p.channels["email:aliyun"] = fake
         p.delivery._channels = p.channels
         out1 = "\n".join(
             await collect(
@@ -136,7 +136,7 @@ async def test_circuit_breaker_alerts_admin_and_shows_in_doctor(make_plugin):
     try:
         await p.binder.bind_verified(IDENTITY, "email", "me@example.com")
         slow = SlowChannel(error="upstream 503 unavailable")
-        p.channels["email"] = slow
+        p.channels["email:aliyun"] = slow
         p.delivery._channels = p.channels
         # 两次不同内容触发两次失败 → 熔断打开并告警
         await collect(
@@ -144,7 +144,7 @@ async def test_circuit_breaker_alerts_admin_and_shows_in_doctor(make_plugin):
         )
         await collect(p.on_any_message(FakeEvent("高德地图 导航到西湖 120.149,30.251")))
         assert slow.calls == 2
-        assert p.delivery.breaker.state("email") == "open"
+        assert p.delivery.breaker.state("email:aliyun") == "open"
         assert any("熔断" in msg for _, msg in p._alerts)
 
         # 熔断后第三次直接跳过通道
@@ -169,7 +169,7 @@ async def test_circuit_breaker_alerts_admin_and_shows_in_doctor(make_plugin):
 
 @pytest.mark.asyncio
 async def test_no_channel_parse_still_works_and_send_reports_clearly(make_plugin):
-    p = make_plugin(make_config(channels__mail_provider="none"))
+    p = make_plugin(make_config(channels__mail_providers=[]))
     await p.initialize()
     try:
         assert p.disabled is False
@@ -203,7 +203,7 @@ async def test_no_channel_parse_still_works_and_send_reports_clearly(make_plugin
 
 @pytest.mark.asyncio
 async def test_trace_logs_and_no_secret_leak(make_plugin, caplog):
-    p = make_plugin(make_config(channels__mail_provider="none"))
+    p = make_plugin(make_config(channels__mail_providers=[]))
     await p.initialize()
     try:
         await p.binder.bind_verified(IDENTITY, "email", "secret-user@example.com")
@@ -259,7 +259,7 @@ async def test_exception_from_channel_is_classified_not_crashing(make_plugin):
     try:
         await p.binder.bind_verified(IDENTITY, "email", "me@example.com")
         boom = FakeChannel(script=[RuntimeError("connection reset by peer")])
-        p.channels["email"] = boom
+        p.channels["email:aliyun"] = boom
         p.delivery._channels = p.channels
         out = await p.dispatcher.handle_text(
             "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
@@ -268,6 +268,6 @@ async def test_exception_from_channel_is_classified_not_crashing(make_plugin):
         assert out.delivery.error_kind == "network"
         assert "网络" in out.user_message or "网络" in (out.delivery.error or "")
         # 通道异常后插件状态仍正常
-        assert p.delivery.stats()["email"]["failures"] == 1
+        assert p.delivery.stats()["email:aliyun"]["failures"] == 1
     finally:
         await p.terminate()

@@ -39,13 +39,18 @@ class Contact:
     shortcut_name: str | None = None
     preferred_channel: str | None = None
 
+    @staticmethod
+    def _is_email_kind(kind: str) -> bool:
+        k = (kind or "").lower()
+        return k == "email" or k.startswith("email:")
+
     def target(self, kind: str) -> str | None:
-        if kind == "email":
+        if self._is_email_kind(kind):
             return self.email or None
         return None
 
     def describe(self, kind: str) -> str:
-        if kind == "email":
+        if self._is_email_kind(kind):
             return mask_email(self.email)
         return self.identity or "未绑定"
 

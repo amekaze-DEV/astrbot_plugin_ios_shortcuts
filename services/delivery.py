@@ -250,9 +250,11 @@ class DeliveryService:
         max_delay: float = 8.0,
         send_timeout: float = 20.0,
         clock=time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_alert: ALERT_CALLBACK | None = None,
         rng: random.Random | None = None,
+        initial_stats: dict[str, dict] | None = None,
     ) -> None:
         self._channels = dict(channels or {})
         self._order = [str(k) for k in order]
@@ -264,10 +266,24 @@ class DeliveryService:
         self.max_delay = max(0.0, float(max_delay))
         self.send_timeout = max(0.1, float(send_timeout))
         self._clock = clock
+        # 统计里的时间戳用「墙上时钟」（epoch 秒），避免 monotonic 被格式化/展示成 1970 年
+        self._wall_clock = wall_clock
         self._sleep = sleep
         self._on_alert = on_alert
         self._rng = rng or random.Random()
         self._stats: dict[str, ChannelStat] = {}
+        for key, raw in (initial_stats or {}).items():
+            if not isinstance(raw, dict):
+                continue
+            st = ChannelStat(
+                success=int(raw.get("success") or 0),
+                failures=int(raw.get("failures") or 0),
+                consecutive_failures=int(raw.get("consecutive_failures") or 0),
+                last_success_ts=raw.get("last_success_ts"),
+                last_failure_ts=raw.get("last_failure_ts"),
+                last_error=raw.get("last_error"),
+            )
+            self._stats[str(key)] = st
 
     # ---------- 查询 ----------
     @property
@@ -351,7 +367,7 @@ class DeliveryService:
             if ch is None:
                 continue
             to = contact.target(kind)
-            if kind == "email" and not to:
+            if (kind == "email" or kind.startswith("email:")) and not to:
                 continue
             targets.append((kind, ch, to or ""))
         if not targets:
@@ -404,7 +420,7 @@ class DeliveryService:
                     st = self._stat(kind)
                     st.success += 1
                     st.consecutive_failures = 0
-                    st.last_success_ts = self._clock()
+                    st.last_success_ts = self._wall_clock()
                     self._breaker.record_success(kind)
                     return DeliveryResult(
                         ok=True,
@@ -419,7 +435,7 @@ class DeliveryService:
                 st = self._stat(kind)
                 st.failures += 1
                 st.consecutive_failures += 1
-                st.last_failure_ts = self._clock()
+                st.last_failure_ts = self._wall_clock()
                 st.last_error = redact_text(result.error or "未知错误")[:200]
                 last_kind = result.error_kind
                 if not result.retryable or attempt >= self.retry_count:

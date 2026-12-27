@@ -18,6 +18,16 @@ _PROVIDER_CHOICES = {
     "0": None,
 }
 
+
+def _activate_mail_provider(cfg, provider: str) -> None:
+    """把向导选中的服务商设为首选（保留其它已配置服务商作为备用）并启用邮件通道。"""
+    existing = [p for p in cfg.get_list("channels.mail_providers", []) if p != provider]
+    cfg.set("channels.mail_providers", [provider] + existing)
+    enabled = cfg.get_list("channels.enabled", ["email"])
+    if "email" not in enabled:
+        cfg.set("channels.enabled", ["email"] + enabled)
+
+
 _FIELD_SPECS: dict[str, list[tuple[str, str, bool]]] = {
     # (配置路径, 提示, 是否可留空)
     "aliyun": [
@@ -127,10 +137,7 @@ class SetupWizard:
         if provider == "agently":
             # Agent 邮箱走插件内 OAuth 授权，无需填写凭证：直接启用通道并引导授权
             cfg = self.plugin.cfg
-            cfg.set("channels.mail_provider", "agently")
-            enabled = cfg.get_list("channels.enabled", ["email"])
-            if "email" not in enabled:
-                cfg.set("channels.enabled", ["email"] + enabled)
+            _activate_mail_provider(cfg, "agently")
             await cfg.save()
             await self.plugin.after_config_change()
             session["step"] = "ask_test"
@@ -184,10 +191,7 @@ class SetupWizard:
 
         # 全部字段填写完毕：启用邮件通道并校验
         provider = data["provider"]
-        cfg.set("channels.mail_provider", provider)
-        enabled = cfg.get_list("channels.enabled", ["email"])
-        if "email" not in enabled:
-            cfg.set("channels.enabled", ["email"] + enabled)
+        _activate_mail_provider(cfg, provider)
         await cfg.save()
         issues = cfg.validate()
         await self.plugin.after_config_change()
@@ -294,7 +298,7 @@ class SetupWizard:
         bound = binding.masked_summary() if binding else "未绑定"
         lines = [
             "🎉 /sc setup 配置向导完成！",
-            f"- 邮件通道：{_PROVIDER_LABELS.get(provider, '未变更')}（mail_provider={cfg.get('channels.mail_provider')}）",
+            f"- 邮件通道：{_PROVIDER_LABELS.get(provider, '未变更')}（mail_providers={cfg.get_list('channels.mail_providers', [])}）",
             f"- 绑定状态：{bound}",
             f"- 自动触发：{'已开启' if auto else '已关闭'}",
             "- 后续建议：/sc doctor 自检；/sc test 发测试消息；/sc contract 查看三家地图 iOS URL Scheme 说明",

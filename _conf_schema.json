@@ -36,12 +36,13 @@
         "options": ["email"],
         "labels": ["邮件"]
       },
-      "mail_provider": {
-        "type": "string",
-        "description": "邮件服务商",
-        "default": "aliyun",
-        "options": ["none", "smtp", "aliyun", "tencent", "agently"],
-        "labels": ["不使用", "通用 SMTP（SendCloud/企业邮箱等）", "阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agent.qq.com）"]
+      "mail_providers": {
+        "type": "list",
+        "description": "邮件服务商（可多选；按顺序优先尝试，靠后的作为备用）",
+        "default": ["aliyun"],
+        "options": ["aliyun", "tencent", "agently", "smtp"],
+        "labels": ["阿里云 DirectMail", "腾讯云 SES", "QQ Agent 邮箱（agent.qq.com）", "通用 SMTP（SendCloud/企业邮箱等）"],
+        "hint": "可同时启用多个邮箱服务商：发送时按列表顺序依次尝试，高优先级失败/熔断时自动降级到下一个"
       },
       "smtp": {
         "type": "object",

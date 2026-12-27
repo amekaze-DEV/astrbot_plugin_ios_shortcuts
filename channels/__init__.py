@@ -28,9 +28,8 @@ from .smtp import SmtpChannel
 
 _DISCOVERED = False
 
-# kind → 配置里选择服务商的字段名 / 默认值
-_PROVIDER_FIELD = {"email": "mail_provider"}
-_PROVIDER_DEFAULT = {"email": "aliyun"}
+# 支持的邮件服务商（与 _conf_schema.json 的 channels.mail_providers 选项保持一致）
+MAIL_PROVIDERS = ("aliyun", "tencent", "agently", "smtp")
 
 
 def _discover_channel_modules() -> None:
@@ -46,22 +45,76 @@ def _discover_channel_modules() -> None:
     _DISCOVERED = True
 
 
-def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
-    """按配置构建当前启用的通道实例（按 kind 索引：email）。
+def configured_mail_providers(config: Any) -> list[str]:
+    """读取邮件服务商优先级列表（靠前优先尝试，靠后作为备用）。
 
-    新增通道：继承 Channel 并用 ``@register_channel(kind, provider)`` 登记构造器即可，
-    本函数依据 channels.mail_provider 等 ``<kind>_provider`` 字段自动选择；
-    构造器返回 None 表示该配置下未启用。
+    新配置项为 channels.mail_providers（有序列表）；缺失时兼容旧的单值
+    channels.mail_provider。过滤未知/重复项。
+    """
+    raw = dig_config(config, "channels", "mail_providers", default=None)
+    values: list[Any]
+    if raw is None:
+        legacy = (
+            str(dig_config(config, "channels", "mail_provider", default="") or "")
+            .strip()
+            .lower()
+        )
+        values = [legacy] if legacy else []
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if text.startswith("["):
+            # 极少数情况下配置以 JSON 字符串形式落盘
+            parsed: Any = None
+            try:
+                import json
+
+                parsed = json.loads(text)
+            except Exception:  # noqa: BLE001
+                parsed = None
+            values = parsed if isinstance(parsed, list) else []
+        else:
+            values = [p.strip() for p in text.replace("，", ",").split(",")]
+    elif isinstance(raw, (list, tuple)):
+        values = list(raw)
+    else:
+        values = []
+
+    out: list[str] = []
+    for item in values:
+        provider = str(item or "").strip().lower()
+        if provider in MAIL_PROVIDERS and provider not in out:
+            out.append(provider)
+    return out
+
+
+def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
+    """按配置构建当前启用的通道实例。
+
+    邮件通道按 ``channels.mail_providers`` 的顺序逐个构建，实例键为 ``email:<provider>``，
+    顺序即优先级（DeliveryService 会先试靠前的键，失败/熔断时自动降级到下一个）；
+    其它 kind 仍按 ``channels.<kind>_provider`` 自动选择并以其 kind 作为键。
+    新增通道：继承 Channel 并用 ``@register_channel(kind, provider)`` 登记构造器即可。
     """
     _discover_channel_modules()
     channels: dict[str, Channel] = {}
-    for (kind, provider), builder in registered_channels().items():
-        field = _PROVIDER_FIELD.get(kind, f"{kind}_provider")
-        default = _PROVIDER_DEFAULT.get(kind, "none")
-        chosen = str(
-            dig_config(config, "channels", field, default=default) or default
-        ).lower()
-        if chosen != provider:
+    builders = registered_channels()
+
+    # 1) 邮件：可同时启用多个服务商，顺序即优先级
+    for provider in configured_mail_providers(config):
+        builder = builders.get(("email", provider))
+        if builder is None:
+            continue
+        channel = builder(config, timeout=timeout)
+        if channel is not None:
+            channels[f"email:{provider}"] = channel
+
+    # 2) 其它 kind（扩展通道）：按 channels.<kind>_provider 单选
+    for (kind, provider), builder in builders.items():
+        if kind == "email":
+            continue
+        field = f"{kind}_provider"
+        chosen = str(dig_config(config, "channels", field, default="none") or "none")
+        if chosen.lower() != provider:
             continue
         channel = builder(config, timeout=timeout)
         if channel is not None:
@@ -71,6 +124,7 @@ def build_channels(config: Any, *, timeout: float = 12.0) -> dict[str, Channel]:
 
 __all__ = [
     "ERROR_KINDS",
+    "MAIL_PROVIDERS",
     "Channel",
     "ChannelError",
     "MailAgentlyChannel",
@@ -82,6 +136,7 @@ __all__ = [
     "build_channels",
     "classify_exception",
     "classify_message",
+    "configured_mail_providers",
     "dig_config",
     "lazy_import",
     "register_channel",

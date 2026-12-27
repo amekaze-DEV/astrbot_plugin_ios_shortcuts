@@ -42,6 +42,7 @@ ROUTE_SPECS: tuple[tuple[str, list[str], str], ...] = (
     ),
     (f"{ROUTE_PREFIX}/test", ["POST"], "管理台：向指定地址发送一条测试消息"),
     (f"{ROUTE_PREFIX}/rule", ["POST"], "管理台：规则启停/重载/列表"),
+    (f"{ROUTE_PREFIX}/bindings", ["POST"], "管理台：用户绑定管理（解绑用户邮箱）"),
     (
         f"{ROUTE_PREFIX}/agent_auth/start",
         ["POST"],
@@ -98,20 +99,24 @@ async def build_status(plugin) -> dict[str, Any]:
     stats = delivery.stats() if delivery is not None else {}
 
     channels: list[dict[str, Any]] = []
-    for kind, ch in (getattr(plugin, "channels", {}) or {}).items():
+    channel_items = list((getattr(plugin, "channels", {}) or {}).items())
+    for idx, (key, ch) in enumerate(channel_items, start=1):
         try:
             healthy, health = await ch.health_check()
         except Exception as exc:  # noqa: BLE001
             healthy, health = False, f"自检异常: {redact_text(str(exc))[:120]}"
-        st = stats.get(kind, {})
+        st = stats.get(key, {})
+        kind = key.split(":", 1)[0]
         channels.append(
             {
+                "key": key,
                 "kind": kind,
                 "provider": ch.provider,
+                "priority": idx,
                 "supports_url": bool(ch.supports_url),
                 "healthy": bool(healthy),
                 "health": redact_text(str(health))[:200],
-                "breaker": delivery.breaker.state(kind)
+                "breaker": delivery.breaker.state(key)
                 if delivery is not None
                 else "closed",
                 "success": st.get("success", 0),
@@ -129,7 +134,7 @@ async def build_status(plugin) -> dict[str, Any]:
     try:
         for identity in plugin.binder.admin_list_users():
             binding = await plugin.binder.get_binding(identity)
-            if binding is None:
+            if binding is None or not (binding.email or binding.shortcut_name):
                 continue
             bindings.append(
                 {
@@ -159,13 +164,13 @@ async def build_status(plugin) -> dict[str, Any]:
             "auto_trigger": cfg.get_bool("security.auto_trigger", True),
             "group_enabled": cfg.get_bool("security.group_enabled", False),
             "group_require_at": cfg.get_bool("security.group_require_at", True),
-            "mail_provider": str(
-                cfg.get("channels.mail_provider", "aliyun") or "aliyun"
-            ),
+            "mail_providers": cfg.mail_providers()
+            if hasattr(cfg, "mail_providers")
+            else cfg.get_list("channels.mail_providers", []),
         },
         "issues": _issues(cfg),
         "channels": channels,
-        "channel_order": cfg.get_list("channels.enabled", ["email"]),
+        "channel_order": [k for k, _ in channel_items],
         "rules": plugin.registry.list_info(),
         "bindings": bindings,
         "alerts": alerts,
@@ -309,6 +314,7 @@ async def send_test(
             "error_kind": result.error_kind,
             "attempts": result.attempts,
             "latency_ms": result.latency_ms,
+            "tried": list(result.tried or []),
         },
     )
 
@@ -442,6 +448,33 @@ async def agent_redirect_page(plugin):
     return RedirectResponse(browser_url, status_code=302)
 
 
+async def manage_bindings(
+    plugin, payload: dict[str, Any]
+) -> tuple[bool, str, dict[str, Any]]:
+    """管理台：用户绑定管理（当前支持解绑指定用户的邮箱绑定）。"""
+    payload = payload if isinstance(payload, dict) else {}
+    action = str(payload.get("action") or "unbind").strip().lower()
+    if action != "unbind":
+        return False, "action 仅支持 unbind", {}
+    identity = str(payload.get("identity") or "").strip()
+    if not identity:
+        return False, "缺少用户标识 identity", {}
+    binder = getattr(plugin, "binder", None)
+    if binder is None:
+        return False, "绑定服务未初始化", {}
+    removed = await binder.unbind(identity, "email")
+    if not removed:
+        return False, f"用户 {identity} 当前没有邮箱绑定", {"identity": identity}
+    return (
+        True,
+        f"已解除 {identity} 的邮箱绑定",
+        {
+            "identity": identity,
+            "removed": list(removed),
+        },
+    )
+
+
 def register_web_apis(plugin) -> list[str]:
     """向 AstrBot 注册管理台后端 Web API；返回已注册的路由列表。"""
     register = getattr(getattr(plugin, "context", None), "register_web_api", None)
@@ -480,6 +513,13 @@ def register_web_apis(plugin) -> list[str]:
         )
         return _ok({"message": msg, **data}) if ok else _fail(msg, data)
 
+    async def _bindings():
+        payload = await request.json(default={})
+        ok, msg, data = await manage_bindings(
+            plugin, payload if isinstance(payload, dict) else {}
+        )
+        return _ok({"message": msg, **data}) if ok else _fail(msg, data)
+
     async def _agent_start():
         ok, msg, data = await start_agent_auth(plugin)
         return _ok({"message": msg, **data}) if ok else _fail(msg, data)
@@ -500,6 +540,7 @@ def register_web_apis(plugin) -> list[str]:
         f"{ROUTE_PREFIX}/parse": _parse,
         f"{ROUTE_PREFIX}/test": _test,
         f"{ROUTE_PREFIX}/rule": _rule,
+        f"{ROUTE_PREFIX}/bindings": _bindings,
         f"{ROUTE_PREFIX}/agent_auth/start": _agent_start,
         f"{ROUTE_PREFIX}/agent_auth/status": _agent_status,
         f"{ROUTE_PREFIX}/agent_auth/logout": _agent_logout,

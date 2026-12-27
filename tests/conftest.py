@@ -27,7 +27,7 @@ def make_config(**overrides: Any) -> dict[str, Any]:
         },
         "channels": {
             "enabled": ["email"],
-            "mail_provider": "aliyun",
+            "mail_providers": ["aliyun"],
             "smtp": {
                 "host": "",
                 "port": 465,

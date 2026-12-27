@@ -17,6 +17,7 @@ from astrbot_plugin_ios_shortcuts.services.web_panel import (
     apply_config_updates,
     build_status,
     logout_agent_auth,
+    manage_bindings,
     manage_rule,
     preview_parse,
     register_web_apis,
@@ -93,6 +94,7 @@ async def test_register_web_apis_registers_expected_routes(monkeypatch, tmp_path
             f"{ROUTE_PREFIX}/parse",
             f"{ROUTE_PREFIX}/test",
             f"{ROUTE_PREFIX}/rule",
+            f"{ROUTE_PREFIX}/bindings",
             f"{ROUTE_PREFIX}/agent_auth/start",
             f"{ROUTE_PREFIX}/agent_auth/status",
             f"{ROUTE_PREFIX}/agent_auth/logout",
@@ -109,6 +111,7 @@ async def test_register_web_apis_registers_expected_routes(monkeypatch, tmp_path
             "parse",
             "test",
             "rule",
+            "bindings",
             "agent_auth/start",
             "agent_auth/logout",
         ):
@@ -140,9 +143,14 @@ async def test_build_status_masks_sensitive_fields(monkeypatch, tmp_path):
         assert data["plugin"]["disabled"] is False
         assert data["plugin"]["shortcut_name"] == "地图直达"
         assert data["issues"] == []
-        assert data["channel_order"] == ["email"]
+        assert data["plugin"]["mail_providers"] == ["aliyun"]
+        assert data["channel_order"] == ["email:aliyun"]
         assert any(
-            c["kind"] == "email" and c["provider"] == "aliyun" for c in data["channels"]
+            c["kind"] == "email"
+            and c["key"] == "email:aliyun"
+            and c["provider"] == "aliyun"
+            and c["priority"] == 1
+            for c in data["channels"]
         )
         assert any(r["name"] == "amap" for r in data["rules"])
         assert data["bindings"] == []
@@ -223,10 +231,10 @@ async def test_apply_config_single_and_bulk(monkeypatch, tmp_path):
             0
         ] is False
         ok, msg, data = await apply_config_updates(
-            plugin, {"path": "channels.mail_provider", "value": "gmail"}
+            plugin, {"path": "channels.mail_providers", "value": "gmail"}
         )
         assert ok is False and "可选" in msg
-        assert plugin.cfg.get("channels.mail_provider") == "aliyun"
+        assert plugin.cfg.get_list("channels.mail_providers", []) == ["aliyun"]
         assert (await apply_config_updates(plugin, {}))[0] is False
         assert (await apply_config_updates(plugin, {"updates": {}}))[0] is False
     finally:
@@ -244,13 +252,13 @@ async def test_apply_config_is_atomic_and_keeps_masked_secrets(monkeypatch, tmp_
             {
                 "updates": {
                     "shortcut.name": "不应生效",
-                    "channels.mail_provider": "gmail",
+                    "channels.mail_providers": "gmail",
                 }
             },
         )
         assert ok is False
         assert plugin.cfg.get("shortcut.name") == "地图直达"
-        assert plugin.cfg.get("channels.mail_provider") == "aliyun"
+        assert plugin.cfg.get_list("channels.mail_providers", []) == ["aliyun"]
 
         # 范围类业务校验在写入后由 validate() 报告：保存成功但 issues 指出具体字段并进入禁用态
         ok, _msg, data = await apply_config_updates(
@@ -362,8 +370,10 @@ async def test_send_test_endpoint(monkeypatch, tmp_path):
 
         # 换入假通道后发送邮件测试
         fake = FakeChannel()
-        plugin.channels["email"] = fake
+        for key in list(plugin.channels):
+            plugin.channels[key] = fake
         plugin.delivery._channels = plugin.channels
+        plugin.delivery._order = [k for k in plugin.channels]
         ok, msg, data = await send_test(
             plugin, {"kind": "email", "target": "Tester@Example.com"}, "admin"
         )
@@ -516,5 +526,153 @@ async def test_manage_rule_actions(monkeypatch, tmp_path):
         ] is False
         assert (await manage_rule(plugin, {"action": "disable"}))[0] is False
         assert (await manage_rule(plugin, {"action": "evil"}))[0] is False
+    finally:
+        await plugin.terminate()
+
+
+# ---------------- 绑定管理（管理台解绑） ----------------
+
+
+@pytest.mark.asyncio
+async def test_manage_bindings_unbind(monkeypatch, tmp_path):
+    plugin, _ctx = make_plugin(monkeypatch, tmp_path)
+    await plugin.initialize()
+    try:
+        await plugin.binder.bind_verified(
+            "testplat:alice", "email", "alice@example.com"
+        )
+        await plugin.binder.bind_verified("testplat:bob", "email", "bob@example.com")
+        # 两个不同用户绑定同一邮箱也允许
+        await plugin.binder.bind_verified(
+            "testplat:alice2", "email", "alice@example.com"
+        )
+        data = await build_status(plugin)
+        assert len(data["bindings"]) == 3
+
+        # 缺少 identity / 非法 action / 未绑定用户
+        assert (await manage_bindings(plugin, {}))[0] is False
+        assert (await manage_bindings(plugin, {"action": "delete"}))[0] is False
+        assert (
+            await manage_bindings(plugin, {"action": "unbind", "identity": "nobody"})
+        )[0] is False
+
+        ok, msg, info = await manage_bindings(
+            plugin, {"action": "unbind", "identity": "testplat:alice"}
+        )
+        assert ok is True and "已解除" in msg
+        assert info["identity"] == "testplat:alice"
+        assert info["removed"]
+        # 解绑后 Alice 立即无法解析/投递；绑定同一邮箱的另一用户与 Bob 不受影响
+        binding = await plugin.binder.get_binding("testplat:alice")
+        assert binding is not None and binding.is_bound is False
+        assert (await plugin.binder.get_binding("testplat:bob")).is_bound is True
+        assert (await plugin.binder.get_binding("testplat:alice2")).is_bound is True
+        data2 = await build_status(plugin)
+        identities = {b["identity"] for b in data2["bindings"]}
+        assert identities == {"testplat:bob", "testplat:alice2"}
+        # 重复解绑报错
+        assert (
+            await manage_bindings(
+                plugin, {"action": "unbind", "identity": "testplat:alice"}
+            )
+        )[0] is False
+    finally:
+        await plugin.terminate()
+
+
+# ---------------- 多邮件服务商优先级与自动降级 ----------------
+
+
+@pytest.mark.asyncio
+async def test_multi_mail_providers_order_and_auto_fallback(monkeypatch, tmp_path):
+    from astrbot_plugin_ios_shortcuts.channels.base import SendResult
+
+    plugin, _ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        config=make_config(channels__mail_providers=["agently", "aliyun"]),
+    )
+    await plugin.initialize()
+    try:
+        assert list(plugin.channels) == ["email:agently", "email:aliyun"]
+        assert plugin.delivery.order == ["email:agently", "email:aliyun"]
+        data = await build_status(plugin)
+        assert data["channel_order"] == ["email:agently", "email:aliyun"]
+        assert [c["priority"] for c in data["channels"]] == [1, 2]
+        assert data["plugin"]["mail_providers"] == ["agently", "aliyun"]
+
+        # 首选 agently 返回不可重试错误（如凭证失效/功能不可用），自动降级到备用 aliyun
+        primary = FakeChannel(
+            provider="agently",
+            script=[SendResult(ok=False, error="Agent 邮箱未授权", error_kind="auth")],
+        )
+        backup = FakeChannel(provider="aliyun")
+        plugin.channels["email:agently"] = primary
+        plugin.channels["email:aliyun"] = backup
+        plugin.delivery._channels = plugin.channels
+        ok, _msg, res = await send_test(
+            plugin, {"kind": "email", "target": "me@example.com"}, "admin"
+        )
+        assert ok is True and res["ok"] is True
+        assert res["provider"] == "aliyun"
+        assert res["channel"] == "email:aliyun"
+        assert res["tried"] == ["email:agently", "email:aliyun"]
+        assert len(primary.calls) == 1 and len(backup.calls) == 1
+
+        # 统计按服务商分别累计：主失败 1、备成功 1；时间戳为可读的墙上时间（非 1970）
+        st = await build_status(plugin)
+        by_key = {c["key"]: c for c in st["channels"]}
+        assert by_key["email:agently"]["failures"] == 1
+        assert by_key["email:agently"]["success"] == 0
+        assert by_key["email:aliyun"]["success"] == 1
+        assert by_key["email:aliyun"]["failures"] == 0
+        assert by_key["email:aliyun"]["last_success_ts"] > 1_700_000_000
+        assert by_key["email:aliyun"]["last_success_at"].startswith("20")
+        assert by_key["email:agently"]["last_failure_at"].startswith("20")
+
+        # 重载配置（after_config_change 重建 DeliveryService）后仍保留累计统计
+        await plugin.after_config_change()
+        st2 = await build_status(plugin)
+        assert [c["key"] for c in st2["channels"]] == ["email:agently", "email:aliyun"]
+        # 重建后的通道为真实通道，但统计按 key 继承
+        assert st2["channels"][1]["success"] == 1
+        assert st2["channels"][0]["failures"] == 1
+
+        # 手动调整优先级：把 aliyun 提到前面 → 投递顺序随之变化
+        ok, _msg, cfg_data = await apply_config_updates(
+            plugin, {"path": "channels.mail_providers", "value": ["aliyun", "agently"]}
+        )
+        assert ok is True and cfg_data["updated"] == ["channels.mail_providers"]
+        assert list(plugin.channels) == ["email:aliyun", "email:agently"]
+        assert plugin.delivery.order == ["email:aliyun", "email:agently"]
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_send_test_stats_persist_across_config_reload(monkeypatch, tmp_path):
+    plugin, _ctx = make_plugin(monkeypatch, tmp_path)
+    await plugin.initialize()
+    try:
+        fake = FakeChannel()
+        for key in list(plugin.channels):
+            plugin.channels[key] = fake
+        plugin.delivery._channels = plugin.channels
+        plugin.delivery._order = list(plugin.channels)
+        ok, _msg, res = await send_test(
+            plugin, {"kind": "email", "target": "me@example.com"}, "admin"
+        )
+        assert ok is True and res["ok"] is True
+        st = await build_status(plugin)
+        ch = st["channels"][0]
+        assert ch["success"] == 1 and ch["failures"] == 0
+        assert ch["last_success_ts"] > 1_700_000_000
+        assert ch["last_success_at"].startswith("20")  # 墙上时间，不再是 1970
+
+        # 触发配置热重载后统计不归零
+        await plugin.after_config_change()
+        st2 = await build_status(plugin)
+        assert st2["channels"][0]["success"] == 1
+        assert st2["channels"][0]["last_success_ts"] == ch["last_success_ts"]
     finally:
         await plugin.terminate()
