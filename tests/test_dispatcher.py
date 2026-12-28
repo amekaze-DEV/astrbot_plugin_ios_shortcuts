@@ -14,7 +14,6 @@ from astrbot_plugin_ios_shortcuts.services.binder import Binder
 from astrbot_plugin_ios_shortcuts.services.config_manager import ConfigManager
 from astrbot_plugin_ios_shortcuts.services.delivery import (
     CircuitBreaker,
-    DedupCache,
     DeliveryService,
     RateLimiter,
 )
@@ -74,7 +73,6 @@ class Rig:
                 clock=self.clock,
             ),
             breaker=CircuitBreaker(clock=self.clock),
-            dedup=DedupCache(ttl_seconds=300, clock=self.clock),
             retry_count=0,
             clock=self.clock,
         )
@@ -263,7 +261,7 @@ async def test_parse_only_roundtrip_and_errors(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_duplicate_message_within_ttl_is_skipped(tmp_path):
+async def test_repeated_share_is_sent_again(tmp_path):
     rig = Rig(tmp_path)
     await rig.bind()
     first = await rig.dispatcher.handle_text(
@@ -273,9 +271,10 @@ async def test_duplicate_message_within_ttl_is_skipped(tmp_path):
     second = await rig.dispatcher.handle_text(
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
     )
-    assert second.delivery is not None and second.delivery.duplicate is True
-    assert "重复" in second.user_message
-    assert len(rig.channel.calls) == 1
+    assert second.delivery is not None and second.delivery.ok is True
+    assert "已发送到" in second.user_message
+    assert "跳过" not in second.user_message
+    assert len(rig.channel.calls) == 2
 
 
 @pytest.mark.asyncio

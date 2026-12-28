@@ -9,7 +9,6 @@ from astrbot_plugin_ios_shortcuts.services import (
     Binder,
     CircuitBreaker,
     ConfigManager,
-    DedupCache,
     DeliveryService,
     Dispatcher,
     JsonStore,
@@ -58,7 +57,6 @@ async def test_mail_service_sends_generic_email_without_navigation(tmp_path):
         ["email:agently"],
         limiter=RateLimiter(cooldown_seconds=0),
         breaker=CircuitBreaker(),
-        dedup=DedupCache(),
         retry_count=0,
     )
     mail = MailService(binder, delivery, cfg)
@@ -70,7 +68,6 @@ async def test_mail_service_sends_generic_email_without_navigation(tmp_path):
         "u1",
         "其他解析结果",
         "这是一封非导航邮件",
-        bypass_dedup=True,
     )
     assert res.ok is True and res.channel == "email:agently"
     to, message = ch.calls[0]
@@ -80,9 +77,7 @@ async def test_mail_service_sends_generic_email_without_navigation(tmp_path):
     assert message.url is None
 
     # 显式指定 target 时覆盖绑定邮箱
-    res2 = await mail.send_email(
-        "u1", "通知", "正文", target="other@example.com", bypass_dedup=True
-    )
+    res2 = await mail.send_email("u1", "通知", "正文", target="other@example.com")
     assert res2.ok is True and ch.calls[1][0] == "other@example.com"
 
     # 验证码邮件由邮件服务独立承载，主题为 CarPlay助手
@@ -105,7 +100,6 @@ async def test_dispatcher_orchestrates_navigation_and_mail_modules(tmp_path):
         ["email:agently"],
         limiter=RateLimiter(cooldown_seconds=0),
         breaker=CircuitBreaker(),
-        dedup=DedupCache(),
         retry_count=0,
     )
     dispatcher = Dispatcher(registry, None, binder, delivery, cfg)

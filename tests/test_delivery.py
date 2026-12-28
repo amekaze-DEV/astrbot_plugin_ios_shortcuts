@@ -1,4 +1,4 @@
-"""投递可靠性测试（P4/P5）：重试、抖动退避、故障转移、熔断半开、限流、去重、统计。"""
+"""投递可靠性测试（P4/P5）：重试、抖动退避、故障转移、熔断半开、限流、统计。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from astrbot_plugin_ios_shortcuts.channels.base import Message, SendResult
 from astrbot_plugin_ios_shortcuts.services.binder import Contact
 from astrbot_plugin_ios_shortcuts.services.delivery import (
     CircuitBreaker,
-    DedupCache,
     DeliveryService,
     RateLimiter,
 )
@@ -46,7 +45,6 @@ def build_service(
     sleep=None,
     limiter=None,
     breaker=None,
-    dedup=None,
     retry_count=2,
     on_alert=None,
     send_timeout=5.0,
@@ -69,7 +67,6 @@ def build_service(
                 daily_limit=0, user_daily_limit=0, cooldown_seconds=0, clock=clock
             ),
             breaker=breaker or CircuitBreaker(clock=clock),
-            dedup=dedup or DedupCache(clock=clock),
             retry_count=retry_count,
             sleep=sleep if sleep is not None else fake_sleep,
             clock=clock,
@@ -307,41 +304,17 @@ async def test_delivery_rate_limit_integration():
 
 
 @pytest.mark.asyncio
-async def test_dedup_blocks_duplicate_and_expires_and_releases_on_failure():
+async def test_repeated_message_with_same_key_is_sent_each_time():
     clock = FakeClock()
-    dedup = DedupCache(ttl_seconds=60, clock=clock)
     ch = FakeChannel()
-    svc, _, _ = build_service({"email": ch}, ["email"], clock=clock, dedup=dedup)
+    svc, _, _ = build_service({"email": ch}, ["email"], clock=clock)
     contact = Contact(identity="u1", email="me@example.com")
 
     first = await svc.deliver(contact, make_msg("same-key"))
     assert first.ok is True
-    dup = await svc.deliver(contact, make_msg("same-key"))
-    assert dup.ok is False and dup.duplicate is True
-    assert len(ch.calls) == 1
-
-    # TTL 过期后可再次发送
-    clock.advance(61)
-    third = await svc.deliver(contact, make_msg("same-key"))
-    assert third.ok is True and len(ch.calls) == 2
-
-    # 全部失败后释放指纹，允许立即重试
-    clock.advance(61)
-    fail_ch = FakeChannel(
-        script=[
-            SendResult(
-                ok=False, error="auth failed", error_kind="auth", retryable=False
-            )
-        ]
-    )
-    svc2, _, _ = build_service(
-        {"email": fail_ch}, ["email"], clock=clock, dedup=dedup, retry_count=0
-    )
-    r_fail = await svc2.deliver(contact, make_msg("retry-key"))
-    assert r_fail.ok is False
-    fail_ch.script = []
-    r_retry = await svc2.deliver(contact, make_msg("retry-key"))
-    assert r_retry.ok is True
+    second = await svc.deliver(contact, make_msg("same-key"))
+    assert second.ok is True
+    assert len(ch.calls) == 2
 
 
 @pytest.mark.asyncio

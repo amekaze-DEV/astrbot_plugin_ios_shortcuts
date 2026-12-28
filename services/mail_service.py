@@ -1,7 +1,7 @@
 """邮件服务模块：与具体业务无关的邮件发送能力。
 
 负责：按用户绑定关系解析收件邮箱、构造通用邮件 Message、调用 DeliveryService
-完成多服务商优先级降级 / 重试 / 熔断 / 限流 / 去重；承载绑定验证码等系统邮件；
+完成多服务商优先级降级 / 重试 / 熔断 / 限流；承载绑定验证码等系统邮件；
 并提供通用 ``send_email`` 入口，供未来扩展非导航类邮件（其它解析结果/通知）直接复用。
 导航地址解析与导航邮件内容不在本模块，见 services/navigation.py。
 """
@@ -42,7 +42,6 @@ class MailService:
         message: Message,
         *,
         user_key: str | None = None,
-        bypass_dedup: bool = False,
         bypass_ratelimit: bool = False,
     ) -> DeliveryResult:
         """投递已构造好的邮件（多服务商优先级/失败降级由 DeliveryService 负责）。"""
@@ -50,7 +49,6 @@ class MailService:
             contact,
             message,
             user_key=user_key,
-            bypass_dedup=bypass_dedup,
             bypass_ratelimit=bypass_ratelimit,
         )
 
@@ -83,7 +81,6 @@ class MailService:
         labels: dict | None = None,
         target: str | None = None,
         user_key: str | None = None,
-        bypass_dedup: bool = False,
         bypass_ratelimit: bool = False,
     ) -> DeliveryResult:
         """向用户绑定邮箱（或指定 target）发送一封任意内容的邮件。
@@ -107,7 +104,6 @@ class MailService:
             contact,
             message,
             user_key=user_key or f"mail:{identity}",
-            bypass_dedup=bypass_dedup,
             bypass_ratelimit=bypass_ratelimit,
         )
 
@@ -115,7 +111,7 @@ class MailService:
     async def send_verification_code(
         self, identity: str, target: str, code: str
     ) -> DeliveryResult:
-        """发送绑定验证码邮件（不参与去重，使用独立限流 key）。"""
+        """发送绑定验证码邮件（使用独立限流 key）。"""
         ttl_min = max(
             1, self.config.get_int("security.bind_code_ttl_seconds", 600) // 60
         )
@@ -137,5 +133,4 @@ class MailService:
             contact,
             message,
             user_key=f"bind:{identity}",
-            bypass_dedup=True,
         )

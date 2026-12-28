@@ -1,17 +1,15 @@
-"""投递调度：通道故障转移、指数退避重试（带抖动）、熔断（半开恢复）、限流与去重。
+"""投递调度：通道故障转移、指数退避重试（带抖动）、熔断（半开恢复）与限流。
 
 可靠性要点（P4/P5）：
     - 仅重试可重试错误（网络超时/限频等），认证/配置/模板错误不重试；
     - 重试时沿用同一个 Message.dedup_key（同时作为厂商 OutId / SessionContext）；
     - 通道级熔断：连续失败达阈值打开冷却期，冷却后半开放行一个试探；
-    - 全局限日 + 单用户日限 + 单用户冷却 + 每分钟限频；
-    - 消息指纹 + TTL 去重，避免重复发送。
+    - 全局限日 + 单用户日限 + 单用户冷却 + 每分钟限频。
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import random
 import time
 from collections import deque
@@ -35,7 +33,6 @@ class DeliveryResult:
     error_kind: str | None = None
     attempts: int = 0
     latency_ms: int = 0
-    duplicate: bool = False
     tried: list[str] = field(default_factory=list)
 
 
@@ -198,44 +195,8 @@ class CircuitBreaker:
             self._state.pop(name, None)
 
 
-class DedupCache:
-    """消息指纹 + TTL 去重。"""
-
-    def __init__(self, *, ttl_seconds: float = 300.0, clock=time.monotonic) -> None:
-        self.ttl = max(0.0, float(ttl_seconds))
-        self._clock = clock
-        self._seen: dict[str, float] = {}
-
-    def _prune(self, now: float) -> None:
-        if len(self._seen) > 2048:
-            for key in [k for k, exp in self._seen.items() if exp <= now]:
-                self._seen.pop(key, None)
-
-    def seen(self, fingerprint: str) -> bool:
-        if not self.ttl or not fingerprint:
-            return False
-        now = self._clock()
-        exp = self._seen.get(fingerprint)
-        if exp is None:
-            return False
-        if exp <= now:
-            self._seen.pop(fingerprint, None)
-            return False
-        return True
-
-    def add(self, fingerprint: str) -> None:
-        if not self.ttl or not fingerprint:
-            return
-        now = self._clock()
-        self._prune(now)
-        self._seen[fingerprint] = now + self.ttl
-
-    def discard(self, fingerprint: str) -> None:
-        self._seen.pop(fingerprint, None)
-
-
 class DeliveryService:
-    """按配置顺序做通道故障转移 + 重试 + 熔断 + 限流 + 去重。"""
+    """按配置顺序做通道故障转移 + 重试 + 熔断 + 限流。"""
 
     def __init__(
         self,
@@ -244,7 +205,6 @@ class DeliveryService:
         *,
         limiter: RateLimiter,
         breaker: CircuitBreaker,
-        dedup: DedupCache,
         retry_count: int = 2,
         base_delay: float = 0.5,
         max_delay: float = 8.0,
@@ -260,7 +220,6 @@ class DeliveryService:
         self._order = [str(k) for k in order]
         self._limiter = limiter
         self._breaker = breaker
-        self._dedup = dedup
         self.retry_count = max(0, int(retry_count))
         self.base_delay = max(0.0, float(base_delay))
         self.max_delay = max(0.0, float(max_delay))
@@ -331,12 +290,6 @@ class DeliveryService:
         except Exception:  # noqa: BLE001, S110
             pass
 
-    @staticmethod
-    def fingerprint(message: Message) -> str:
-        if not message.dedup_key:
-            return ""
-        return hashlib.sha256(message.dedup_key.encode("utf-8")).hexdigest()[:24]
-
     # ---------- 投递 ----------
     async def deliver(
         self,
@@ -346,18 +299,9 @@ class DeliveryService:
         user_key: str | None = None,
         order: Iterable[str] | None = None,
         bypass_ratelimit: bool = False,
-        bypass_dedup: bool = False,
     ) -> DeliveryResult:
         """投递消息：按顺序尝试可用通道，返回最终结果。"""
         user_key = user_key or contact.identity or "anonymous"
-        fp = "" if bypass_dedup else self.fingerprint(message)
-        if fp and self._dedup.seen(fp):
-            return DeliveryResult(
-                ok=False,
-                duplicate=True,
-                error="相同内容已在去重窗口内发送过，已跳过重复发送",
-                error_kind="duplicate",
-            )
 
         # 计算本次可尝试的通道序列（有实例 + 有收件目标）
         order_list = [str(k) for k in (order if order is not None else self._order)]
@@ -382,9 +326,6 @@ class DeliveryService:
             if not allowed:
                 return DeliveryResult(ok=False, error=reason, error_kind="rate_limit")
             self._limiter.consume(user_key)
-
-        if fp:
-            self._dedup.add(fp)
 
         errors: list[str] = []
         tried: list[str] = []
@@ -452,9 +393,6 @@ class DeliveryService:
                     f"{int(self._breaker.cooldown_seconds)} 秒。最近错误：{safe_err}"
                 )
 
-        if fp:
-            # 全部失败：释放去重指纹，允许用户稍后重试
-            self._dedup.discard(fp)
         return DeliveryResult(
             ok=False,
             error="；".join(errors) if errors else "发送失败",

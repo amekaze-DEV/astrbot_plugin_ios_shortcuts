@@ -21,7 +21,6 @@ from astrbot_plugin_ios_shortcuts.services import (
     Binder,
     CircuitBreaker,
     ConfigManager,
-    DedupCache,
     DeliveryService,
     Dispatcher,
     JsonStore,
@@ -278,7 +277,6 @@ def _make_dispatcher(tmp_path, cfg, llm: FakeLLM | None, ch: FakeChannel):
         ["email:agently"],
         limiter=RateLimiter(cooldown_seconds=0),
         breaker=CircuitBreaker(),
-        dedup=DedupCache(),
         retry_count=0,
     )
     dispatcher = Dispatcher(

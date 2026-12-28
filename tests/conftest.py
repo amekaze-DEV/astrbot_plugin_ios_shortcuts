@@ -61,7 +61,6 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "circuit_fail_threshold": 5,
             "circuit_cooldown_seconds": 120,
             "short_link_cache_ttl_seconds": 3600,
-            "dedup_ttl_seconds": 300,
             "log_level": "INFO",
         },
     }

@@ -18,7 +18,6 @@ from .config_manager import ConfigIssue, ConfigManager, flatten_schema, load_sch
 from .delivery import (
     ChannelStat,
     CircuitBreaker,
-    DedupCache,
     DeliveryResult,
     DeliveryService,
     RateLimiter,
@@ -44,7 +43,6 @@ __all__ = [
     "ConfigIssue",
     "ConfigManager",
     "Contact",
-    "DedupCache",
     "DeliveryResult",
     "DeliveryService",
     "Dispatcher",

@@ -119,7 +119,6 @@
       "circuit_fail_threshold": {"type": "int", "description": "熔断阈值（连续失败次数）", "default": 5},
       "circuit_cooldown_seconds": {"type": "int", "description": "熔断冷却时间（秒）", "default": 120},
       "short_link_cache_ttl_seconds": {"type": "int", "description": "短链解析缓存时间（秒）", "default": 3600},
-      "dedup_ttl_seconds": {"type": "int", "description": "重复消息去重时间（秒）", "default": 300},
       "log_level": {
         "type": "string",
         "description": "插件日志级别",

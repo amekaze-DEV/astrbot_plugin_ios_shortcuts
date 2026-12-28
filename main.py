@@ -42,7 +42,6 @@ from .services import (
     BindError,
     CircuitBreaker,
     ConfigManager,
-    DedupCache,
     DeliveryService,
     Dispatcher,
     JsonStore,
@@ -318,9 +317,6 @@ class IosShortcutsPlugin(Star):
                 "advanced.circuit_cooldown_seconds", 120.0
             ),
         )
-        dedup = DedupCache(
-            ttl_seconds=self.cfg.get_float("advanced.dedup_ttl_seconds", 300.0)
-        )
         # 重载配置时保留累计发送统计（成功/失败次数与最近时间）
         prev_stats = (
             self.delivery.stats()
@@ -332,7 +328,6 @@ class IosShortcutsPlugin(Star):
             order,
             limiter=limiter,
             breaker=breaker,
-            dedup=dedup,
             retry_count=self.cfg.get_int("advanced.retry_count", 2),
             send_timeout=max(6.0, timeout * 2 + 4.0),
             on_alert=self._alert_admin,

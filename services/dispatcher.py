@@ -2,8 +2,8 @@
 
 职责边界：
     - 导航地址解析、深链生成与「导航邮件」内容构建 → services/navigation.py；
-    - 通用邮件发送（通道选择/降级/重试/熔断/限流/去重、验证码/测试邮件） → services/mail_service.py；
-    - 本模块只负责串起二者并处理 IM 交互策略（群聊开关、自动触发、未绑定提示、去重回执）。
+    - 通用邮件发送（通道选择/降级/重试/熔断/限流、验证码/测试邮件） → services/mail_service.py；
+    - 本模块只负责串起二者并处理 IM 交互策略（群聊开关、自动触发、未绑定提示、发送回执）。
 """
 
 from __future__ import annotations
@@ -196,8 +196,6 @@ class Dispatcher:
         if result.ok:
             masked = contact.describe(target_kind)
             msg = f"已解析为「{APP_LABELS.get(intent.app, intent.app)}·{TYPE_LABELS.get(intent.type, intent.type)} → {display_name(intent)}」，并已发送到 {masked}，请在 iPhone 上查收并点击链接直接打开地图 App。"
-        elif result.duplicate:
-            msg = "这条分享刚刚已经发送过，已跳过重复发送（去重窗口内不会重复扣费）。"
         else:
             msg = f"解析成功但发送失败：{redact_text(result.error or '未知错误')}"
         self._logger.info(
@@ -239,5 +237,4 @@ class Dispatcher:
             contact,
             message,
             user_key=f"test:{identity}",
-            bypass_dedup=True,
         )

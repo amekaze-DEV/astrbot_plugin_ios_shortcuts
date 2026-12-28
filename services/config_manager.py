@@ -510,7 +510,6 @@ class ConfigManager:
             ("advanced.circuit_fail_threshold", 1),
             ("advanced.circuit_cooldown_seconds", 0),
             ("advanced.short_link_cache_ttl_seconds", 0),
-            ("advanced.dedup_ttl_seconds", 0),
         ):
             try:
                 val = int(self.get(path, low))

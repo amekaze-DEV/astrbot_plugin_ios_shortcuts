@@ -265,7 +265,7 @@ class NavigationService:
     def build_test_message(
         self, contact: Contact, shortcut_name: str | None = None
     ) -> Message:
-        """构建通道测试邮件（示例导航链接，不参与去重）。"""
+        """构建通道测试邮件（示例导航链接，不携带幂等键）。"""
         message = self.build_message(self.sample_intent(), contact, shortcut_name)
         message.subject = f"[{self.shortcut_name(shortcut_name)}] 通道测试（示例链接）"
         message.dedup_key = None
