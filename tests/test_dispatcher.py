@@ -248,10 +248,11 @@ async def test_parse_only_roundtrip_and_errors(tmp_path):
         "https://uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96"
     )
     assert error is None and intent.type == "loc"
-    assert url.startswith("iosamap://viewMap?")
-    q = parse_qs(urlsplit(url).query)
-    assert q["poiname"] == ["西湖"]
-    assert q["lat"] == ["30.247"] and q["lon"] == ["120.149"]
+    assert url.startswith("iosamap://path?")
+    q = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    assert q["dname"] == ["西湖"]
+    assert q["dlat"] == ["30.247"] and q["dlon"] == ["120.149"]
+    assert q["slat"] == [""] and q["slon"] == [""]
     assert rig.channel.calls == []  # parse_only 绝不发送
 
     intent2, url2, error2 = await rig.dispatcher.parse_only("毫无关系的一段话")

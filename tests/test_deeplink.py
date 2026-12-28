@@ -55,18 +55,23 @@ def test_amap_route_and_loc_and_search_links():
     q2 = _query(contract.build_deep_links(route_no_from)["amap"])
     assert q2["slat"] == [""] and q2["slon"] == [""] and q2["t"] == ["0"]
 
+    # 地点分享：作为导航目的地生成官方路线规划 path，起点留空表示使用当前定位
     loc = Intent("loc", "amap", name="西湖", to=Coord(30.247, 120.149, "gcj02"))
-    view = contract.build_deep_links(loc)["amap"]
-    assert view.startswith("iosamap://viewMap?")
-    qv = _query(view)
-    assert qv["poiname"] == ["西湖"] and qv["lat"] == ["30.247"]
-    assert qv["lon"] == ["120.149"] and qv["dev"] == ["0"]
+    route_loc = contract.build_deep_links(loc)["amap"]
+    assert route_loc.startswith("iosamap://path?")
+    ql = _query(route_loc)
+    assert ql["sourceApplication"] == ["astrbot"]
+    assert ql["slat"] == [""] and ql["slon"] == [""]
+    assert ql["dlat"] == ["30.247"] and ql["dlon"] == ["120.149"]
+    assert ql["dname"] == ["西湖"]
+    assert ql["dev"] == ["0"] and ql["t"] == ["0"]
 
-    # 无坐标降级为官方 iosamap://poi（参数名 name）
+    # 无坐标地点分享：仍生成路线规划 path，dlat/dlon 留空，按 dname 搜索规划
     no_coord = Intent("loc", "amap", name="西湖")
-    poi = contract.build_deep_links(no_coord)["amap"]
-    assert poi.startswith("iosamap://poi?")
-    assert _query(poi)["name"] == ["西湖"]
+    route_name = contract.build_deep_links(no_coord)["amap"]
+    assert route_name.startswith("iosamap://path?")
+    qn = _query(route_name)
+    assert qn["dlat"] == [""] and qn["dlon"] == [""] and qn["dname"] == ["西湖"]
 
 
 def test_route_links_without_coords_use_name_planning():
@@ -115,6 +120,7 @@ def test_baidu_links_use_bd09_and_official_paths():
     assert q["location"] == ["39.9087,116.3975"]
     assert q["coord_type"] == ["bd09ll"] and q["src"] == ["astrbot"]
 
+    # 地点分享同样作为导航目的地生成路线规划 direction（起点为我的位置）
     loc = Intent(
         "loc",
         "baidu",
@@ -122,11 +128,12 @@ def test_baidu_links_use_bd09_and_official_paths():
         addr="北京市东城区",
         to=Coord(39.9087, 116.3975, "bd09"),
     )
-    marker = contract.build_deep_links(loc)["baidu"]
-    assert marker.startswith("baidumap://map/marker?")
-    qm = _query(marker)
-    assert qm["location"] == ["39.9087,116.3975"]
-    assert qm["title"] == ["天安门"] and qm["content"] == ["北京市东城区"]
+    direction_loc = contract.build_deep_links(loc)["baidu"]
+    assert direction_loc.startswith("baidumap://map/direction?")
+    ql = _query(direction_loc)
+    assert ql["origin"] == ["我的位置"]
+    assert ql["destination"] == ["name:天安门|latlng:39.9087,116.3975"]
+    assert ql["mode"] == ["driving"] and ql["coord_type"] == ["bd09ll"]
 
     route = Intent(
         "route",
@@ -150,10 +157,13 @@ def test_baidu_links_use_bd09_and_official_paths():
     qd2 = _query(contract.build_deep_links(route_no_from)["baidu"])
     assert qd2["origin"] == ["我的位置"]
 
-    # 无坐标降级为地点搜索
-    search = contract.build_deep_links(Intent("loc", "baidu", name="天安门"))["baidu"]
-    assert search.startswith("baidumap://map/place/search?")
-    assert _query(search)["query"] == ["天安门"]
+    # 无坐标地点分享：按名称生成路线规划 direction
+    route_name = contract.build_deep_links(Intent("loc", "baidu", name="天安门"))[
+        "baidu"
+    ]
+    assert route_name.startswith("baidumap://map/direction?")
+    qn = _query(route_name)
+    assert qn["origin"] == ["我的位置"] and qn["destination"] == ["name:天安门"]
 
 
 def test_qqmap_links_match_official_paths():
@@ -179,14 +189,20 @@ def test_qqmap_links_match_official_paths():
     qn = _query(contract.build_deep_links(nav)["qqmap"])
     assert qn["type"] == ["bike"] and "fromcoord" not in qn
 
+    # 地点分享同样生成路线规划 routeplan（起点缺省为当前位置）
     loc = Intent("loc", "qqmap", name="西湖", addr="杭州", to=Coord(30.247, 120.149))
-    marker = contract.build_deep_links(loc)["qqmap"]
-    assert marker.startswith("qqmap://map/marker?")
-    assert _query(marker)["marker"] == ["coord:30.247,120.149;title:西湖;addr:杭州"]
+    route_loc = contract.build_deep_links(loc)["qqmap"]
+    assert route_loc.startswith("qqmap://map/routeplan?type=drive")
+    ql = _query(route_loc)
+    assert "fromcoord" not in ql
+    assert ql["to"] == ["西湖"] and ql["tocoord"] == ["30.247,120.149"]
+    assert ql["referer"] == ["astrbot"]
 
-    search = contract.build_deep_links(Intent("loc", "qqmap", name="西湖"))["qqmap"]
-    assert search.startswith("qqmap://map/search?")
-    assert _query(search)["keyword"] == ["西湖"]
+    # 无坐标地点分享：仅带 to 名称搜索规划
+    route_name = contract.build_deep_links(Intent("loc", "qqmap", name="西湖"))["qqmap"]
+    assert route_name.startswith("qqmap://map/routeplan?type=drive")
+    qn = _query(route_name)
+    assert qn["to"] == ["西湖"] and "tocoord" not in qn
 
 
 def test_cross_app_links_convert_coordinates():
@@ -284,15 +300,16 @@ def test_contract_text_documents_deep_links_not_shortcuts():
     for part in (
         "iosamap://navi",
         "iosamap://path",
-        "iosamap://viewMap",
-        "iosamap://poi",
         "baidumap://map/navi",
         "baidumap://map/walknavi",
         "baidumap://map/ridenavi",
-        "baidumap://map/marker",
         "baidumap://map/direction",
         "qqmap://map/routeplan",
-        "qqmap://map/marker",
-        "qqmap://map/search",
     ):
         assert part in text, f"契约说明缺少: {part}"
+    for removed in (
+        "iosamap://poi",
+        "baidumap://map/place/search",
+        "qqmap://map/search",
+    ):
+        assert removed not in text, f"契约说明仍残留搜索链接: {removed}"

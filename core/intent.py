@@ -1,7 +1,7 @@
 """统一意图 Intent 模型（P0 契约）。
 
 字段：
-    type: loc(标注/定位) | route(路线规划) | nav(导航)
+    type: loc(地点分享) | route(路线规划) | nav(导航)
     app:  amap | baidu | qqmap | auto
     name/addr: 目的地名称/地址
     to/from: {lat, lng, sys}，sys ∈ gcj02 | bd09 | wgs84
@@ -28,7 +28,7 @@ APP_LABELS = {
     "qqmap": "腾讯地图",
     "auto": "自动",
 }
-TYPE_LABELS = {"loc": "标注", "route": "路线规划", "nav": "导航"}
+TYPE_LABELS = {"loc": "地点", "route": "路线规划", "nav": "导航"}
 MODE_LABELS = {"car": "驾车", "walk": "步行", "ride": "骑行", "bus": "公交"}
 
 

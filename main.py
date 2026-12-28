@@ -500,7 +500,7 @@ class IosShortcutsPlugin(Star):
                 f"目的地坐标：{intent.to.lat:.6f},{intent.to.lng:.6f} [{intent.to.sys}]"
             )
         else:
-            lines.append("目的地坐标：—（无坐标，将降级为名称搜索）")
+            lines.append("目的地坐标：—（无坐标，将按名称路线规划）")
         if intent.from_ is not None:
             lines.append(
                 f"起点坐标：{intent.from_.lat:.6f},{intent.from_.lng:.6f} [{intent.from_.sys}]"

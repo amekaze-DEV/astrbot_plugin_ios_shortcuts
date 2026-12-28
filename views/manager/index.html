@@ -789,7 +789,7 @@
     try {
       var res = await bridge.apiPost("parse", { text: text });
       var it = res.intent || {};
-      var to = it.to ? it.to.lat + "," + it.to.lng + " [" + it.to.sys + "]" : "—（无坐标，将降级为名称搜索）";
+      var to = it.to ? it.to.lat + "," + it.to.lng + " [" + it.to.sys + "]" : "—（无坐标，将按名称路线规划）";
       var frm = it.from ? it.from.lat + "," + it.from.lng + " [" + it.from.sys + "]" : "—";
       var links = res.deep_links || {};
       var html = '<dl class="kv">' +

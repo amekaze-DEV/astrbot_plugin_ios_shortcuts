@@ -104,8 +104,8 @@ async def test_sc_parse_command_preview(make_plugin):
         text = "\n".join(out)
         assert "【解析结果】" in text
         assert "iOS 功能 URL（高德地图" in text
-        assert "iosamap://viewMap?" in text and "lat=30.247" in text
-        assert "其他地图 App：" in text and "baidumap://map/marker?" in text
+        assert "iosamap://path?" in text and "dlat=30.247" in text
+        assert "其他地图 App：" in text and "baidumap://map/direction?" in text
         assert "30.247000,120.149000 [gcj02]" in text
         # 只预览不发送
         assert p.channels["email:agently"].__class__.__name__ != "FakeChannel"
@@ -128,7 +128,8 @@ async def test_sc_contract_and_doctor(make_plugin):
         assert "shortcuts://" not in contract_text
         assert (
             "iosamap://navi" in contract_text
-            and "baidumap://map/marker" in contract_text
+            and "iosamap://path" in contract_text
+            and "baidumap://map/direction" in contract_text
             and "qqmap://map/routeplan" in contract_text
         )
 
