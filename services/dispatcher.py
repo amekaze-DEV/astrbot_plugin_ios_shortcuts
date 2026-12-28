@@ -129,19 +129,9 @@ class Dispatcher:
             "您还未绑定收件邮箱。请先发送：/sc bind 你的邮箱\n"
             "（例如 /sc bind name@example.com，按提示输入验证码完成绑定）"
         )
-        # 已确认是真实分享：先查绑定再解析/调用模型，避免未绑定用户浪费网络与 AI 调用
-        binding = await self.binder.get_binding(identity)
-        if binding is None or not binding.is_bound:
-            return HandleOutcome(
-                matched=True,
-                needs_bind=True,
-                user_message=need_bind_msg,
-                trace_id=trace_id,
-            )
-
+        # 先解析确认是有效分享；解析失败或无效输入一律静默放行（已绑定与未绑定一致）
         intent, error, rule_name = await self.navigation.parse_text(body, umo=umo)
         if intent is None:
-            # 解析失败静默放行，不回复、不终止事件
             self._logger.info(
                 "trace=%s rule=%s parse_failed error=%s",
                 trace_id,
@@ -151,6 +141,18 @@ class Dispatcher:
             return HandleOutcome(
                 rule=rule_name,
                 error=error,
+                trace_id=trace_id,
+            )
+
+        # 确认是有效分享后再检查绑定，未绑定才提示绑定
+        binding = await self.binder.get_binding(identity)
+        if binding is None or not binding.is_bound:
+            return HandleOutcome(
+                matched=True,
+                rule=rule_name,
+                intent=intent,
+                needs_bind=True,
+                user_message=need_bind_msg,
                 trace_id=trace_id,
             )
 

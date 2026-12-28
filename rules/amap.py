@@ -27,6 +27,10 @@ AMAP_DIRECT_HOSTS = (
     "m.amap.com",
     "amap.com",
     "ditu.amap.com",
+    "gaode.com",
+    "www.gaode.com",
+    "amapauto.com",
+    "www.amapauto.com",
 )
 AMAP_KEYWORDS = ("高德地图", "高德", "amap")
 

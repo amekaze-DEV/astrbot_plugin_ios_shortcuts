@@ -33,17 +33,24 @@ _BARE_URL_RE = re.compile(
 # 文本里的经纬度对
 _COORD_PAIR_RE = re.compile(r"(-?\d{1,3}\.\d{2,})\s*[,，]\s*(-?\d{1,3}\.\d{2,})")
 
-# 地图域名（严格按 host == suffix 或 host.endswith("." + suffix) 匹配）
-_MAP_HOST_SUFFIXES = (
+# 地图域名白名单（集中维护；严格按 host == suffix 或 host.endswith("." + suffix) 匹配）
+MAP_HOST_SUFFIXES = (
+    # 高德
     "amap.com",
     "gaode.com",
+    "amapauto.com",
     "autonavi.com",
+    # 百度地图（仅地图子域名，不放行 www.baidu.com）
     "map.baidu.com",
     "maps.baidu.com",
     "ditu.baidu.com",
+    # 腾讯地图
     "map.qq.com",
     "mapapi.qq.com",
+    # Apple / Google
     "maps.apple.com",
+    "maps.google.com",
+    "maps.app.goo.gl",
 )
 _GOOGLE_MAPS_HOST_RE = re.compile(
     r"^(?:maps|ditu)\.google\.[a-z]{2,3}(?:\.[a-z]{2})?$"
@@ -52,23 +59,27 @@ _GOOGLE_HOST_RE = re.compile(
     r"^(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2})?$"
 )
 
-# 分享结构：明确标签（地址：/位置：/定位：/坐标：/导航到X）
-_SHARE_LABEL_RE = re.compile(
-    r"(?:地址|位置|定位|坐标)\s*[:：]\s*([^\n\r]{1,80})"
-    r"|(?:导航到|导航去|导航至)\s*([^\s，,。；;!！?？]{1,40})"
+# 分享结构：仅明确位置标签（地址：/位置：/定位：/目的地：）；
+# 不再用「导航到/去/至 X」等自然语言语义触发（改走 /sc 指令或分享链接）。
+_SHARE_LABEL_RE = re.compile(r"(?:地址|位置|定位|目的地)\s*[:：]\s*([^\n\r]{1,60})")
+# 标签值特征：中文/字母数字为主、长度合理、非问句、不含疑问/否定/语气助词等口语成分
+_LABEL_VALUE_CHARS_RE = re.compile(r"^[\u4e00-\u9fa5A-Za-z0-9\s·•\-—#（）()、]+$")
+_LABEL_VALUE_PARTICLES_RE = re.compile(
+    r"什么|怎么|如何|为什么|为啥|哪|谁|多少|吗|呢|吧|啊|呀|啦|嘛|了|不|没"
 )
-_BAD_LABEL_VALUE_RE = re.compile(
-    r"(?:什么|啥|怎么|如何|为什么|为啥|哪|吗|呢|多少|打不开|不知道|不懂|意思)"
+_LABEL_VALUE_TRIM = " \t。.,，;；!！?？:："
+# 结构化地址（仅两类）：
+# 1) 门牌号：道路/建筑名 + 数字 + 号/弄/栋/幢/单元
+# 2) 行政区划（省/市/县）+ 道路名
+_HOUSE_NUMBER_RE = re.compile(
+    r"[\u4e00-\u9fa5A-Za-z]{1,12}"
+    r"(?:路|街|大道|巷|弄|胡同|大街|道|小区|大厦|广场|花园|公寓|村|镇|乡|区|县|市)"
+    r"\s*\d+\s*(?:号|弄|栋|幢|单元)"
 )
-# 结构化地址：门牌号，或行政区划 + 道路
-_SHARE_ADDRESS_RE = re.compile(
-    r"(?:[\u4e00-\u9fa5]{2,}(?:省|自治区|市)[\u4e00-\u9fa5]{0,8}(?:区|县|市)?"
-    r"[\u4e00-\u9fa5]{0,8}(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5\d\-]{0,12}\d+\s*号)"
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:路|街|大道|巷|弄|胡同|大街)\s*\d+\s*(?:号|弄|栋|幢|单元))"
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:小区|大厦|广场)\s*\d+\s*(?:栋|幢|单元|号))"
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:省|市)[\u4e00-\u9fa5]{0,8}(?:区|县)[\u4e00-\u9fa5]{0,8}"
-    r"(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5]{0,10})"
-    r"|(?:[\u4e00-\u9fa5]{2,6}(?<!地)区[\u4e00-\u9fa5]{1,8}(?:路|街|大道|巷|弄|胡同|大街))"
+_ADMIN_ROAD_RE = re.compile(
+    r"[\u4e00-\u9fa5]{2,8}(?:省|自治区|市|县)"
+    r"(?:[\u4e00-\u9fa5]{0,8}(?:区|县|市))?"
+    r"(?:(?!的)[\u4e00-\u9fa5A-Za-z0-9]){1,8}?(?:路|街|大道|巷|弄|胡同|大街)"
 )
 
 
@@ -140,7 +151,7 @@ def is_map_url(url: str) -> bool:
     if not host:
         return False
     path = (parsed.path or "").lower()
-    if host_matches(host, _MAP_HOST_SUFFIXES):
+    if host_matches(host, MAP_HOST_SUFFIXES):
         return True
     if _GOOGLE_MAPS_HOST_RE.match(host):
         return True
@@ -160,24 +171,35 @@ def strip_urls(text: str) -> str:
 
 
 def _valid_label_value(value: str) -> bool:
-    v = (value or "").strip().strip("-—").strip()
+    """按值特征判断标签后是否为有效地点值（不依赖具体占位词黑名单）。"""
+    v = (value or "").strip()
     if not v:
         return False
+    # 问句直接判无效
     if v.endswith(("?", "？")):
         return False
-    return not bool(_BAD_LABEL_VALUE_RE.search(v))
+    v = v.strip(_LABEL_VALUE_TRIM)
+    if not (2 <= len(v) <= 40):
+        return False
+    # 必须是地点/地址样式的字符（中文、字母数字及常见地址分隔符）
+    if not _LABEL_VALUE_CHARS_RE.match(v):
+        return False
+    # 至少包含中文或字母，排除纯数字等占位值
+    if not re.search(r"[\u4e00-\u9fa5A-Za-z]", v):
+        return False
+    # 不含疑问/否定/语气助词等口语化成分
+    return not bool(_LABEL_VALUE_PARTICLES_RE.search(v))
 
 
 def _has_share_label(body: str) -> bool:
     for match in _SHARE_LABEL_RE.finditer(body):
-        value = match.group(1) if match.group(1) is not None else match.group(2)
-        if _valid_label_value(value):
+        if _valid_label_value(match.group(1)):
             return True
     return False
 
 
 def has_share_structure(text: str) -> bool:
-    """是否包含可识别的分享结构：标签文本、坐标文本或结构化地址。"""
+    """是否包含可识别的分享结构：坐标文本、明确标签文本或结构化地址。"""
     body = strip_urls(text or "")
     if not body.strip():
         return False
@@ -185,7 +207,7 @@ def has_share_structure(text: str) -> bool:
         return True
     if _has_share_label(body):
         return True
-    return bool(_SHARE_ADDRESS_RE.search(body))
+    return bool(_HOUSE_NUMBER_RE.search(body) or _ADMIN_ROAD_RE.search(body))
 
 
 def looks_like_share(text: str) -> bool:

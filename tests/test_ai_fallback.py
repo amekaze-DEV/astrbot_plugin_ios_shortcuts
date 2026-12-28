@@ -150,16 +150,20 @@ def test_looks_like_location_input_heuristic():
     assert NavigationService.looks_like_location_input(
         "uri.amap.com/marker?position=120.149,30.247"
     )
+    assert NavigationService.looks_like_location_input("https://maps.app.goo.gl/abc123")
+    assert NavigationService.looks_like_location_input("maps.app.goo.gl/abc123")
     assert NavigationService.looks_like_location_input("杭州市西湖区文三路90号")
     assert NavigationService.looks_like_location_input("浙江省杭州市西湖区文三路")
+    assert NavigationService.looks_like_location_input("杭州市文三路")
     assert NavigationService.looks_like_location_input("地址：灵隐寺")
     assert NavigationService.looks_like_location_input("位置：西湖")
     assert NavigationService.looks_like_location_input("定位：天安门")
+    assert NavigationService.looks_like_location_input("目的地：天安门")
     assert NavigationService.looks_like_location_input("坐标：30.247,120.149")
+    assert NavigationService.looks_like_location_input("经纬度：30.247,120.149")
     assert NavigationService.looks_like_location_input("30.247,120.149")
-    assert NavigationService.looks_like_location_input("导航到天安门")
 
-    # 普通聊天（含常见地点词/普通网页链接）不得触发 AI 或回复未绑定
+    # 普通聊天（含常见地点词/普通网页链接/占位值）不得触发 AI 或回复未绑定
     for text in (
         "今天天气不错",
         "中午吃什么",
@@ -170,10 +174,17 @@ def test_looks_like_location_input_heuristic():
         "帮我看看 https://example.com 这个链接",
         "怎么去学校",
         "导航好用吗",
+        "导航到底准不准",
+        "导航到天安门",
+        "这个区域的路很堵",
+        "老城区的路很窄",
         "下班顺路买点菜",
         "我明天前往上海出差",
         "分享的位置我打不开",
         "地址：什么意思",
+        "地址：不详",
+        "位置：发错了",
+        "坐标：没有",
         "灵隐寺",
         "百度一下你就知道",
         "高德地图和百度地图哪个好",
@@ -341,7 +352,7 @@ async def test_dispatcher_ai_fallback_end_to_end(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_dispatcher_plain_chat_ignored_and_unbound_skips_ai(tmp_path):
+async def test_dispatcher_plain_chat_ignored_and_unbound_parses_before_bind(tmp_path):
     cfg = ConfigManager(make_config())
     llm = FakeLLM(ai_reply())
     ch = FakeChannel()
@@ -352,16 +363,16 @@ async def test_dispatcher_plain_chat_ignored_and_unbound_skips_ai(tmp_path):
     plain = await dispatcher.handle_text("今天天气不错", IDENTITY)
     assert plain.matched is False and llm.calls == [] and ch.calls == []
 
-    # 未绑定用户发非受支持分享：先提示绑定，不调用 AI
+    # 未绑定用户发非受支持分享：先解析确认是有效分享，再提示绑定
     unbound = await dispatcher.handle_text(APPLE_URL, IDENTITY)
     assert unbound.matched is True and unbound.needs_bind is True
-    assert llm.calls == [] and ch.calls == []
+    assert len(llm.calls) == 1 and ch.calls == []
     assert "/sc bind" in unbound.user_message
 
     # 群聊默认关闭：不触发 AI
     await binder.bind_verified(IDENTITY, "email", "me@example.com")
     group = await dispatcher.handle_text(APPLE_URL, IDENTITY, is_private=False)
-    assert group.matched is False and llm.calls == [] and ch.calls == []
+    assert group.matched is False and len(llm.calls) == 1 and ch.calls == []
 
 
 # ---------------- 插件入口：接入 AstrBot LLM Provider ----------------

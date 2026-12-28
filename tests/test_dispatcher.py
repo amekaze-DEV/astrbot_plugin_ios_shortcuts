@@ -106,9 +106,25 @@ async def test_handle_text_unbound_user_gets_bind_hint(tmp_path):
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
     )
     assert out.matched is True and out.needs_bind is True
+    assert out.rule == "amap"
     assert "/sc bind" in out.user_message
     assert out.delivery is None
     assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+async def test_handle_text_unbound_invalid_share_is_silent(tmp_path):
+    """未绑定用户发送解析失败的分享：先解析失败，静默放行不提示绑定。"""
+    rig = Rig(tmp_path, resolver=FakeResolver())
+    await rig.binder.load()
+    out = await rig.dispatcher.handle_text("https://surl.amap.com/unknown", IDENTITY)
+    assert out.matched is False
+    assert out.needs_bind is False and out.user_message == ""
+    assert rig.channel.calls == []
+
+    # 普通消息同样不提示绑定
+    plain = await rig.dispatcher.handle_text("这个区域的路很堵", IDENTITY)
+    assert plain.matched is False and plain.user_message == ""
 
 
 @pytest.mark.asyncio
@@ -201,10 +217,17 @@ async def test_handle_text_short_link_failure_is_silent(tmp_path):
         "www.baidu.com",
         "怎么去学校",
         "导航好用吗",
+        "导航到底准不准",
+        "导航到天安门",
+        "这个区域的路很堵",
+        "老城区的路很窄",
         "下班顺路买点菜",
         "我明天前往上海出差",
         "分享的位置我打不开",
         "地址：什么意思",
+        "地址：不详",
+        "位置：发错了",
+        "坐标：没有",
         "灵隐寺",
         "https://notamap.com/place/1",
         "https://maps.company.com/place/1",

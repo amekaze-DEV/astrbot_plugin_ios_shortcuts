@@ -500,10 +500,17 @@ async def test_qqmap_text_and_negatives():
         "百度地图",
         "怎么去学校",
         "导航好用吗",
+        "导航到底准不准",
+        "导航到天安门",
+        "这个区域的路很堵",
+        "老城区的路很窄",
         "下班顺路买点菜",
         "我明天前往上海出差",
         "分享的位置我打不开",
         "地址：什么意思",
+        "地址：不详",
+        "位置：发错了",
+        "坐标：没有",
         "灵隐寺",
         "https://notamap.com/place/1",
         "https://maps.company.com/place/1",
@@ -539,8 +546,13 @@ def test_map_domain_boundaries_are_strict():
         "https://maps.apple.com/?q=%E8%A5%BF%E6%B9%96",
         "https://maps.google.com/?q=x",
         "https://ditu.google.cn/?q=x",
+        "https://maps.app.goo.gl/abc123",
+        "maps.app.goo.gl/abc123",
+        "https://gaode.com/place/1",
+        "https://www.amapauto.com/place/1",
     ):
         assert is_map_url(url) is True, url
+    assert is_map_url("https://notmaps.app.goo.gl/x") is False
 
     assert not AmapRule().match("https://notamap.com/place/1")
     assert not AmapRule().match("maps.company.com")
@@ -555,6 +567,8 @@ def test_candidates_positive_for_links_and_share_structures():
     assert registry.pick("百度地图 导航到天安门 116.3975,39.9087").name == "baidu"
     assert registry.pick("腾讯地图 导航到西湖 120.149,30.247").name == "qqmap"
     assert registry.pick("地址：灵隐寺") is not None
+    assert registry.pick("目的地：天安门") is not None
+    assert registry.pick("杭州市文三路") is not None
 
 
 @pytest.mark.asyncio
