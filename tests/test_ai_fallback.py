@@ -145,8 +145,18 @@ def test_looks_like_location_input_heuristic():
     assert NavigationService.looks_like_location_input(
         "https://maps.google.com/?q=西湖"
     )
+    assert NavigationService.looks_like_location_input("surl.amap.com/abc123")
+    assert NavigationService.looks_like_location_input("j.map.baidu.com/cc/CTw")
+    assert NavigationService.looks_like_location_input(
+        "uri.amap.com/marker?position=120.149,30.247"
+    )
     assert NavigationService.looks_like_location_input("杭州市西湖区文三路90号")
+    assert NavigationService.looks_like_location_input("浙江省杭州市西湖区文三路")
     assert NavigationService.looks_like_location_input("地址：灵隐寺")
+    assert NavigationService.looks_like_location_input("位置：西湖")
+    assert NavigationService.looks_like_location_input("定位：天安门")
+    assert NavigationService.looks_like_location_input("坐标：30.247,120.149")
+    assert NavigationService.looks_like_location_input("30.247,120.149")
     assert NavigationService.looks_like_location_input("导航到天安门")
 
     # 普通聊天（含常见地点词/普通网页链接）不得触发 AI 或回复未绑定
@@ -158,6 +168,22 @@ def test_looks_like_location_input_heuristic():
         "我在市中心等你",
         "我想去学校",
         "帮我看看 https://example.com 这个链接",
+        "怎么去学校",
+        "导航好用吗",
+        "下班顺路买点菜",
+        "我明天前往上海出差",
+        "分享的位置我打不开",
+        "地址：什么意思",
+        "灵隐寺",
+        "百度一下你就知道",
+        "高德地图和百度地图哪个好",
+        "腾讯视频会员怎么退",
+        "www.baidu.com",
+        "notamap.com",
+        "https://notamap.com/place/1",
+        "maps.company.com",
+        "https://maps.company.com/?q=西湖",
+        "https://ditu.company.com/place/1",
         "",
     ):
         assert NavigationService.looks_like_location_input(text) is False
@@ -433,7 +459,7 @@ async def test_plugin_ai_fallback_uses_astrbot_provider(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_plugin_ai_fallback_without_provider_reports_clear_error(
+async def test_plugin_ai_fallback_without_provider_is_silent_and_parse_reports_error(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / "data"))
@@ -443,10 +469,13 @@ async def test_plugin_ai_fallback_without_provider_reports_clear_error(
         await plugin.binder.bind_verified(IDENTITY, "email", "me@example.com")
         fake = _swap_channel(plugin)
         ev = FakeEvent(APPLE_URL)
-        out = "\n".join(await collect(plugin.on_any_message(ev)))
-        assert "未能解析这条分享" in out
-        assert "AI 兜底解析失败" in out
-        assert "未配置可用的对话模型" in out
+        out = await collect(plugin.on_any_message(ev))
+        assert out == [] and ev.stopped is False
         assert fake.calls == []
+        # /sc parse 仍返回可读错误
+        preview = "\n".join(await collect(plugin.sc_parse(FakeEvent(""), APPLE_URL)))
+        assert "未匹配或解析失败" in preview
+        assert "AI 兜底解析失败" in preview
+        assert "未配置可用的对话模型" in preview
     finally:
         await plugin.terminate()

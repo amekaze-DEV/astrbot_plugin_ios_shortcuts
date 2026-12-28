@@ -24,9 +24,52 @@ DEFAULT_UA = (
 )
 
 # 文本里的 URL 提取（排除中文标点与常见包裹符号）
-_URL_RE = re.compile(r"https?://[^\s<>\"'，。；！？、）】》]+")
+_URL_RE = re.compile(r"https?://[^\s<>\"'，。；！？、）】》]+", re.IGNORECASE)
+# 无协议头链接（如 surl.amap.com/abc、j.map.baidu.com/cc/CTw）
+_BARE_URL_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])"
+    r"((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?::\d+)?(?:/[^\s<>\"'，。；！？、）】》]*)?)"
+)
 # 文本里的经纬度对
 _COORD_PAIR_RE = re.compile(r"(-?\d{1,3}\.\d{2,})\s*[,，]\s*(-?\d{1,3}\.\d{2,})")
+
+# 地图域名（严格按 host == suffix 或 host.endswith("." + suffix) 匹配）
+_MAP_HOST_SUFFIXES = (
+    "amap.com",
+    "gaode.com",
+    "autonavi.com",
+    "map.baidu.com",
+    "maps.baidu.com",
+    "ditu.baidu.com",
+    "map.qq.com",
+    "mapapi.qq.com",
+    "maps.apple.com",
+)
+_GOOGLE_MAPS_HOST_RE = re.compile(
+    r"^(?:maps|ditu)\.google\.[a-z]{2,3}(?:\.[a-z]{2})?$"
+)
+_GOOGLE_HOST_RE = re.compile(
+    r"^(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2})?$"
+)
+
+# 分享结构：明确标签（地址：/位置：/定位：/坐标：/导航到X）
+_SHARE_LABEL_RE = re.compile(
+    r"(?:地址|位置|定位|坐标)\s*[:：]\s*([^\n\r]{1,80})"
+    r"|(?:导航到|导航去|导航至)\s*([^\s，,。；;!！?？]{1,40})"
+)
+_BAD_LABEL_VALUE_RE = re.compile(
+    r"(?:什么|啥|怎么|如何|为什么|为啥|哪|吗|呢|多少|打不开|不知道|不懂|意思)"
+)
+# 结构化地址：门牌号，或行政区划 + 道路
+_SHARE_ADDRESS_RE = re.compile(
+    r"(?:[\u4e00-\u9fa5]{2,}(?:省|自治区|市)[\u4e00-\u9fa5]{0,8}(?:区|县|市)?"
+    r"[\u4e00-\u9fa5]{0,8}(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5\d\-]{0,12}\d+\s*号)"
+    r"|(?:[\u4e00-\u9fa5]{2,}(?:路|街|大道|巷|弄|胡同|大街)\s*\d+\s*(?:号|弄|栋|幢|单元))"
+    r"|(?:[\u4e00-\u9fa5]{2,}(?:小区|大厦|广场)\s*\d+\s*(?:栋|幢|单元|号))"
+    r"|(?:[\u4e00-\u9fa5]{2,}(?:省|市)[\u4e00-\u9fa5]{0,8}(?:区|县)[\u4e00-\u9fa5]{0,8}"
+    r"(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5]{0,10})"
+    r"|(?:[\u4e00-\u9fa5]{2,6}(?<!地)区[\u4e00-\u9fa5]{1,8}(?:路|街|大道|巷|弄|胡同|大街))"
+)
 
 
 class ShortLinkError(Exception):
@@ -43,7 +86,7 @@ class ResolvedLink:
 
 
 def extract_urls(text: str) -> list[str]:
-    """提取文本中的所有 http(s) 链接，去掉尾部标点。"""
+    """提取文本中的 http(s) 链接与无协议头域名链接，去掉尾部标点。"""
     if not text:
         return []
     urls: list[str] = []
@@ -51,6 +94,14 @@ def extract_urls(text: str) -> list[str]:
         url = raw.rstrip(".,;:!?)'\"")
         if url:
             urls.append(url)
+    remainder = _URL_RE.sub(" ", text)
+    for raw in _BARE_URL_RE.findall(remainder):
+        url = raw.rstrip(".,;:!?)'\"")
+        if not url:
+            continue
+        normalized = "https://" + url
+        if normalized not in urls:
+            urls.append(normalized)
     return urls
 
 
@@ -62,9 +113,9 @@ def host_of(url: str) -> str:
 
 
 def host_matches(host: str, suffixes: Iterable[str]) -> bool:
-    host = (host or "").lower()
+    host = (host or "").lower().rstrip(".")
     for suffix in suffixes:
-        s = suffix.lower().lstrip(".")
+        s = suffix.lower().lstrip(".").rstrip(".")
         if host == s or host.endswith("." + s):
             return True
     return False
@@ -72,6 +123,109 @@ def host_matches(host: str, suffixes: Iterable[str]) -> bool:
 
 def host_in(url: str, hosts: Iterable[str]) -> bool:
     return host_matches(host_of(url), hosts)
+
+
+def is_map_url(url: str) -> bool:
+    """判断 URL（含无协议头）是否属于明确的地图/位置分享域名。"""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    path = (parsed.path or "").lower()
+    if host_matches(host, _MAP_HOST_SUFFIXES):
+        return True
+    if _GOOGLE_MAPS_HOST_RE.match(host):
+        return True
+    if host == "goo.gl" and "/maps" in path:
+        return True
+    if _GOOGLE_HOST_RE.match(host) and "/maps" in path:
+        return True
+    return False
+
+
+def strip_urls(text: str) -> str:
+    """移除文本中的链接（含无协议头），避免 URL 参数被误判为分享结构。"""
+    if not text:
+        return ""
+    cleaned = _URL_RE.sub(" ", text)
+    return _BARE_URL_RE.sub(" ", cleaned)
+
+
+def _valid_label_value(value: str) -> bool:
+    v = (value or "").strip().strip("-—").strip()
+    if not v:
+        return False
+    if v.endswith(("?", "？")):
+        return False
+    return not bool(_BAD_LABEL_VALUE_RE.search(v))
+
+
+def _has_share_label(body: str) -> bool:
+    for match in _SHARE_LABEL_RE.finditer(body):
+        value = match.group(1) if match.group(1) is not None else match.group(2)
+        if _valid_label_value(value):
+            return True
+    return False
+
+
+def has_share_structure(text: str) -> bool:
+    """是否包含可识别的分享结构：标签文本、坐标文本或结构化地址。"""
+    body = strip_urls(text or "")
+    if not body.strip():
+        return False
+    if extract_coord_pairs(body):
+        return True
+    if _has_share_label(body):
+        return True
+    return bool(_SHARE_ADDRESS_RE.search(body))
+
+
+def looks_like_share(text: str) -> bool:
+    """是否为真实位置分享：地图域名链接或可识别的分享结构。"""
+    if not text:
+        return False
+    if any(is_map_url(url) for url in extract_urls(text)):
+        return True
+    return has_share_structure(text)
+
+
+_VENDOR_KEYWORDS = (
+    "高德地图",
+    "高德",
+    "amap",
+    "百度地图",
+    "百度",
+    "baidu",
+    "腾讯地图",
+    "腾讯",
+    "qqmap",
+)
+
+
+def matches_share_text(
+    text: str, *, hosts: Iterable[str], keywords: Iterable[str]
+) -> bool:
+    """规则候选判定：地图域名链接或分享结构，不以裸品牌关键词为依据。"""
+    if not text:
+        return False
+    for url in extract_urls(text):
+        if host_in(url, hosts):
+            return True
+    if not has_share_structure(text):
+        return False
+    lowered = text.lower()
+    own = {k.lower() for k in keywords}
+    if any(k in lowered for k in own):
+        return True
+    return not any(k in lowered for k in _VENDOR_KEYWORDS if k not in own)
 
 
 def q1(query: dict[str, list[str]], key: str) -> str:

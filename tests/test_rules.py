@@ -485,6 +485,100 @@ async def test_qqmap_text_and_negatives():
     )
 
 
+# ---------------- 候选判定与域名边界 ----------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "百度一下你就知道",
+        "高德地图和百度地图哪个好",
+        "腾讯视频会员怎么退",
+        "www.baidu.com",
+        "高德地图",
+        "腾讯地图",
+        "百度地图",
+        "怎么去学校",
+        "导航好用吗",
+        "下班顺路买点菜",
+        "我明天前往上海出差",
+        "分享的位置我打不开",
+        "地址：什么意思",
+        "灵隐寺",
+        "https://notamap.com/place/1",
+        "https://maps.company.com/place/1",
+        "https://ditu.company.com/place/1",
+    ],
+)
+def test_brand_keywords_and_non_shares_are_not_candidates(text):
+    registry = build_default_registry()
+    assert registry.candidates(text) == []
+
+
+def test_map_domain_boundaries_are_strict():
+    from astrbot_plugin_ios_shortcuts.rules.base import is_map_url
+
+    for url in (
+        "https://notamap.com/place/1",
+        "notamap.com/place/1",
+        "https://maps.company.com/place/1",
+        "maps.company.com/place/1",
+        "https://ditu.company.com/place/1",
+        "https://map.company.com/place/1",
+        "https://www.baidu.com/",
+        "https://notamap.com/?ll=30.247,120.149",
+    ):
+        assert is_map_url(url) is False, url
+    for url in (
+        "https://surl.amap.com/abc",
+        "surl.amap.com/abc",
+        "https://uri.amap.com/marker?position=120.149,30.247",
+        "https://ditu.amap.com/place/1",
+        "https://j.map.baidu.com/cc/CTw",
+        "j.map.baidu.com/cc/CTw",
+        "https://maps.apple.com/?q=%E8%A5%BF%E6%B9%96",
+        "https://maps.google.com/?q=x",
+        "https://ditu.google.cn/?q=x",
+    ):
+        assert is_map_url(url) is True, url
+
+    assert not AmapRule().match("https://notamap.com/place/1")
+    assert not AmapRule().match("maps.company.com")
+    assert not BaiduRule().match("www.baidu.com")
+    assert not QqmapRule().match("腾讯视频会员怎么退")
+
+
+def test_candidates_positive_for_links_and_share_structures():
+    registry = build_default_registry()
+    assert registry.pick("surl.amap.com/abc123").name == "amap"
+    assert registry.pick("高德地图 导航到灵隐寺 120.149,30.247").name == "amap"
+    assert registry.pick("百度地图 导航到天安门 116.3975,39.9087").name == "baidu"
+    assert registry.pick("腾讯地图 导航到西湖 120.149,30.247").name == "qqmap"
+    assert registry.pick("地址：灵隐寺") is not None
+
+
+@pytest.mark.asyncio
+async def test_amap_scheme_less_direct_and_short_link_parse():
+    rule = AmapRule()
+    direct = await rule.parse(
+        "uri.amap.com/marker?position=120.149,30.247&name=%E8%A5%BF%E6%B9%96",
+        ctx_with(),
+    )
+    assert direct is not None and direct.type == "loc" and direct.name == "西湖"
+
+    wb = "https://wb.amap.com/?p=B0FFI206UL,30.247,120.149,%E8%A5%BF%E6%B9%96"
+    resolver = FakeResolver({"https://surl.amap.com/abc123": wb})
+    intent = await rule.parse("surl.amap.com/abc123", ctx_with(resolver))
+    assert resolver.calls == ["https://surl.amap.com/abc123"]
+    assert intent is not None and intent.name == "西湖"
+
+
+def test_brand_keywords_not_match_without_share_structure():
+    assert not AmapRule().match("高德地图和百度地图哪个好")
+    assert not BaiduRule().match("百度一下你就知道")
+    assert not QqmapRule().match("腾讯视频会员怎么退")
+
+
 # ---------------- 注册表集成 ----------------
 
 

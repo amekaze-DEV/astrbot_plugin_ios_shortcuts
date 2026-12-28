@@ -129,19 +129,19 @@ class Dispatcher:
             "您还未绑定收件邮箱。请先发送：/sc bind 你的邮箱\n"
             "（例如 /sc bind name@example.com，按提示输入验证码完成绑定）"
         )
-        # 仅 AI 兜底的输入：先查绑定再调用模型，避免未绑定用户浪费 AI 调用
-        if not has_rules:
-            binding = await self.binder.get_binding(identity)
-            if binding is None or not binding.is_bound:
-                return HandleOutcome(
-                    matched=True,
-                    needs_bind=True,
-                    user_message=need_bind_msg,
-                    trace_id=trace_id,
-                )
+        # 已确认是真实分享：先查绑定再解析/调用模型，避免未绑定用户浪费网络与 AI 调用
+        binding = await self.binder.get_binding(identity)
+        if binding is None or not binding.is_bound:
+            return HandleOutcome(
+                matched=True,
+                needs_bind=True,
+                user_message=need_bind_msg,
+                trace_id=trace_id,
+            )
 
         intent, error, rule_name = await self.navigation.parse_text(body, umo=umo)
         if intent is None:
+            # 解析失败静默放行，不回复、不终止事件
             self._logger.info(
                 "trace=%s rule=%s parse_failed error=%s",
                 trace_id,
@@ -149,24 +149,10 @@ class Dispatcher:
                 redact_text(error or ""),
             )
             return HandleOutcome(
-                matched=True,
                 rule=rule_name,
                 error=error,
-                user_message=f"未能解析这条分享（{redact_text(error or '未知原因')}）。请发送地图 App 里的完整分享链接或文本。",
                 trace_id=trace_id,
             )
-
-        if has_rules:
-            binding = await self.binder.get_binding(identity)
-            if binding is None or not binding.is_bound:
-                return HandleOutcome(
-                    matched=True,
-                    rule=rule_name,
-                    intent=intent,
-                    needs_bind=True,
-                    user_message=need_bind_msg,
-                    trace_id=trace_id,
-                )
 
         if not self.config.get_bool("navigation.auto_trigger", True) and not is_admin:
             return HandleOutcome(

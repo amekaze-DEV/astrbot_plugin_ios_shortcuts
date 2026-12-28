@@ -471,6 +471,19 @@ async def test_listener_plain_chat_passes_through_without_reply_or_stop(make_plu
             "我在市中心等你",
             "我想去学校",
             "帮我看看 https://example.com 这个链接",
+            "怎么去学校",
+            "导航好用吗",
+            "下班顺路买点菜",
+            "我明天前往上海出差",
+            "分享的位置我打不开",
+            "地址：什么意思",
+            "灵隐寺",
+            "百度一下你就知道",
+            "高德地图和百度地图哪个好",
+            "腾讯视频会员怎么退",
+            "www.baidu.com",
+            "https://notamap.com/place/1",
+            "https://maps.company.com/place/1",
         ):
             ev = FakeEvent(text)
             assert await collect(p.on_any_message(ev)) == []
@@ -519,6 +532,17 @@ async def test_disabled_state_on_bad_config_still_loads_and_parses(make_plugin):
     try:
         assert p.disabled is True
         assert p.issues
+        # 非分享消息不触发禁用提示、不终止事件
+        for text in (
+            "你好",
+            "怎么去学校",
+            "百度一下你就知道",
+            "腾讯视频会员怎么退",
+            "www.baidu.com",
+        ):
+            ev = FakeEvent(text)
+            assert await collect(p.on_any_message(ev)) == []
+            assert ev.stopped is False
         ev = FakeEvent("高德地图 导航到灵隐寺 120.149,30.247")
         out = "\n".join(await collect(p.on_any_message(ev)))
         assert "禁用状态" in out and ev.stopped is True
@@ -551,6 +575,26 @@ async def test_initialize_exception_is_isolated(make_plugin, monkeypatch):
 
 
 # ---------------- /sc setup 向导 ----------------
+
+
+@pytest.mark.asyncio
+async def test_setup_wizard_does_not_swallow_real_share(make_plugin):
+    """真实分享不进入向导提示，仍按地图分享处理。"""
+    p = make_plugin()
+    await p.initialize()
+    try:
+        await bind_email(p, "testplat:admin-1")
+        fake = swap_email_channel(p)
+        admin_ev = lambda text: FakeEvent(text, sender_id="admin-1")
+        await collect(p.sc_setup(admin_ev("")))
+        assert p.wizard.has_session("testplat:admin-1")
+        ev = admin_ev("高德地图 导航到灵隐寺 120.149,30.247")
+        out = "\n".join(await collect(p.on_any_message(ev)))
+        assert "已发送到" in out and "请回复数字" not in out
+        assert ev.stopped is True and len(fake.calls) == 1
+        assert p.wizard.has_session("testplat:admin-1")
+    finally:
+        await p.terminate()
 
 
 @pytest.mark.asyncio

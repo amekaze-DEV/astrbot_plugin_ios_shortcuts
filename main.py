@@ -813,19 +813,20 @@ class IosShortcutsPlugin(Star):
             return
         identity = self._identity(event)
 
-        # 配置向导优先拦截（仅管理员会话中）
-        if self.wizard.has_session(identity) and self._is_admin(event):
-            reply = await self.wizard.handle(identity, text)
-            if reply is not None:
-                yield event.plain_result(reply)
-                event.stop_event()
-                return
-
         has_rules = bool(self.registry.candidates(text))
         nav = getattr(self.dispatcher, "navigation", None)
         # 受支持地图分享走规则；其它来源需像分享/地址且启用 AI 兜底才进入处理
-        if not has_rules and (nav is None or not nav.ai_eligible(text)):
+        is_share = has_rules or (nav is not None and nav.ai_eligible(text))
+        if not is_share:
+            # 配置向导仅拦截非分享的管理员会话输入；普通消息直接放行
+            if self.wizard.has_session(identity) and self._is_admin(event):
+                reply = await self.wizard.handle(identity, text)
+                if reply is not None:
+                    yield event.plain_result(reply)
+                    event.stop_event()
+                    return
             return
+        # 已确认是真实分享，才进入禁用提示或分发处理
         if self.dispatcher is None or self.disabled:
             yield event.plain_result(
                 "⚠️ 插件配置存在问题，当前处于禁用状态，暂不自动发送。请管理员运行 /sc doctor 查看具体字段。"

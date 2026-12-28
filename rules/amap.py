@@ -12,6 +12,7 @@ from .base import (
     extract_urls,
     host_in,
     is_number,
+    matches_share_text,
     parse_text_intent,
     q1,
     register_rule,
@@ -331,12 +332,11 @@ class AmapRule(Rule):
     direct_hosts = AMAP_DIRECT_HOSTS
 
     def match(self, text: str) -> bool:
-        if not text:
-            return False
-        for url in extract_urls(text):
-            if host_in(url, self.short_link_hosts + self.direct_hosts):
-                return True
-        return any(k in text for k in AMAP_KEYWORDS)
+        return matches_share_text(
+            text,
+            hosts=self.short_link_hosts + self.direct_hosts,
+            keywords=AMAP_KEYWORDS,
+        )
 
     async def parse(self, text: str, ctx: ParseContext) -> Intent | None:
         body = clean_text(text)

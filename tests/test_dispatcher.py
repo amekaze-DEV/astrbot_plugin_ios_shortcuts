@@ -180,14 +180,42 @@ async def test_handle_text_short_link_resolution(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_handle_text_short_link_failure_reports_error(tmp_path):
+async def test_handle_text_short_link_failure_is_silent(tmp_path):
     rig = Rig(tmp_path, resolver=FakeResolver())
     await rig.bind()
     out = await rig.dispatcher.handle_text("https://surl.amap.com/unknown", IDENTITY)
-    assert out.matched is True
+    assert out.matched is False
     assert out.delivery is None
     assert out.error and "短链解析失败" in out.error
-    assert "未能解析" in out.user_message
+    assert out.user_message == ""
+    assert rig.channel.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "百度一下你就知道",
+        "高德地图和百度地图哪个好",
+        "腾讯视频会员怎么退",
+        "www.baidu.com",
+        "怎么去学校",
+        "导航好用吗",
+        "下班顺路买点菜",
+        "我明天前往上海出差",
+        "分享的位置我打不开",
+        "地址：什么意思",
+        "灵隐寺",
+        "https://notamap.com/place/1",
+        "https://maps.company.com/place/1",
+    ],
+)
+async def test_handle_text_non_share_messages_are_silent(tmp_path, text):
+    rig = Rig(tmp_path)
+    await rig.bind()
+    out = await rig.dispatcher.handle_text(text, IDENTITY)
+    assert out.matched is False
+    assert out.user_message == ""
     assert rig.channel.calls == []
 
 

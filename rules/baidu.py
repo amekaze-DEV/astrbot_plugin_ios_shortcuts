@@ -19,6 +19,7 @@ from .base import (
     clean_text,
     extract_urls,
     host_in,
+    matches_share_text,
     parse_text_intent,
     q1,
     register_rule,
@@ -263,12 +264,11 @@ class BaiduRule(Rule):
     direct_hosts = BAIDU_DIRECT_HOSTS
 
     def match(self, text: str) -> bool:
-        if not text:
-            return False
-        for url in extract_urls(text):
-            if host_in(url, self.short_link_hosts + self.direct_hosts):
-                return True
-        return any(k in text for k in BAIDU_KEYWORDS) or "baidu" in text.lower()
+        return matches_share_text(
+            text,
+            hosts=self.short_link_hosts + self.direct_hosts,
+            keywords=BAIDU_KEYWORDS,
+        )
 
     async def parse(self, text: str, ctx: ParseContext) -> Intent | None:
         body = clean_text(text)

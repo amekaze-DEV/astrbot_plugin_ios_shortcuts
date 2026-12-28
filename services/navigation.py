@@ -14,9 +14,7 @@
 from __future__ import annotations
 
 import logging
-import re
 import uuid
-from urllib.parse import urlsplit
 
 from ..channels.base import Message, render_email_html
 from ..core import contract
@@ -30,7 +28,14 @@ from ..core.intent import (
     display_name,
 )
 from ..core.redact import redact_text
-from ..rules.base import ParseContext, RuleRegistry, ShortLinkError, ShortLinkResolver
+from ..rules.base import (
+    ParseContext,
+    RuleRegistry,
+    ShortLinkError,
+    ShortLinkResolver,
+    is_map_url as _is_map_url,
+    looks_like_share,
+)
 from .ai_fallback import AI_RULE_NAME, AiLocationParser
 from .binder import Contact
 from .config_manager import ConfigManager
@@ -38,49 +43,8 @@ from .config_manager import ConfigManager
 DEFAULT_LABEL = "地图直达"
 DEFAULT_APP = "amap"
 
-# 非受支持来源（其它地图/地址分享）判定：仅匹配地图链接、明确导航语义或结构化地址，
-# 避免普通聊天（如“我在市中心等你”“我想去学校”）被误判为位置分享而拦截默认对话流程。
-_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-_NAV_HINT_RE = re.compile(
-    r"(?:导航(?:到|去|至)?\s*\S+|(?:怎么|如何)(?:去|到|走)\S*|前往\s*\S+|"
-    r"路线规划|目的地\s*[:：]|地址\s*[:：]|位置\s*[:：]|定位\s*[:：]|"
-    r"途经\s*\S+|顺路\s*\S+|分享.{0,6}位置)"
-)
-_ADDRESS_RE = re.compile(
-    # 行政区划 + 道路 + 门牌号（如 杭州市西湖区文三路90号）
-    r"(?:[\u4e00-\u9fa5]{2,}(?:省|自治区|市)[\u4e00-\u9fa5]{0,8}(?:区|县|市)?"
-    r"[\u4e00-\u9fa5]{0,8}(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5\d\-]{0,12}\d+\s*号)"
-    # 道路 + 门牌/楼栋号（如 文三路90号）
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:路|街|大道|巷|弄|胡同|大街)\s*\d+\s*(?:号|弄|栋|幢|单元))"
-    # 小区/大厦/广场 + 楼栋号
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:小区|大厦|广场)\s*\d+\s*(?:栋|幢|单元|号))"
-    # 省市区县 + 道路名（无门牌号）
-    r"|(?:[\u4e00-\u9fa5]{2,}(?:省|市)[\u4e00-\u9fa5]{0,8}(?:区|县)[\u4e00-\u9fa5]{0,8}"
-    r"(?:路|街|大道|巷|弄|胡同|大街)[\u4e00-\u9fa5]{0,10})"
-)
-
-
-def _is_map_url(url: str) -> bool:
-    """判断 URL 是否属于地图/位置分享链接（而非任意普通网页链接）。"""
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    host = (parsed.hostname or "").lower()
-    path = (parsed.path or "").lower()
-    if not host:
-        return False
-    if host == "maps.apple.com" or host.endswith(".maps.apple.com"):
-        return True
-    if host.startswith(("maps.", "ditu.", "map.")):
-        return True
-    if host == "goo.gl" and "/maps" in path:
-        return True
-    if (host.endswith("google.com") or ".google." in host) and "/maps" in path:
-        return True
-    if host.endswith(("amap.com", "gaode.com", "autonavi.com")):
-        return True
-    return bool(host.endswith("baidu.com") and "/map" in path)
+# 非受支持来源（其它地图/地址分享）判定只用明确的地图域名与分享结构，
+# 避免普通聊天（如“怎么去学校”“导航好用吗”）被误判为位置分享。详见 rules/base.py。
 
 
 class NavigationService:
@@ -138,15 +102,8 @@ class NavigationService:
     # ---------- AI 兜底判定 ----------
     @staticmethod
     def looks_like_location_input(text: str) -> bool:
-        """粗筛：仅当地图分享链接 / 明确导航语义 / 结构化地址时返回 True。"""
-        body = (text or "").strip()
-        if not body:
-            return False
-        if any(_is_map_url(m.group(0)) for m in _URL_RE.finditer(body)):
-            return True
-        if _NAV_HINT_RE.search(body):
-            return True
-        return bool(_ADDRESS_RE.search(body))
+        """粗筛：仅地图链接（含无协议头）/ 明确标签 / 坐标文本 / 结构化地址时返回 True。"""
+        return looks_like_share((text or "").strip())
 
     def ai_eligible(self, text: str) -> bool:
         """是否进入 AI 兜底：启用 navigation.ai_fallback 且内容像位置分享/地址。"""

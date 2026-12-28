@@ -16,6 +16,7 @@ from .base import (
     extract_urls,
     host_in,
     host_of,
+    matches_share_text,
     parse_text_intent,
     q1,
     register_rule,
@@ -215,12 +216,11 @@ class QqmapRule(Rule):
     direct_hosts = QQ_DIRECT_HOSTS
 
     def match(self, text: str) -> bool:
-        if not text:
-            return False
-        for url in extract_urls(text):
-            if host_in(url, self.short_link_hosts + self.direct_hosts):
-                return True
-        return any(k in text for k in QQ_KEYWORDS)
+        return matches_share_text(
+            text,
+            hosts=self.short_link_hosts + self.direct_hosts,
+            keywords=QQ_KEYWORDS,
+        )
 
     async def parse(self, text: str, ctx: ParseContext) -> Intent | None:
         body = clean_text(text)
