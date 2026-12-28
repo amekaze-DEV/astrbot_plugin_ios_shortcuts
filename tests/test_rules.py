@@ -534,6 +534,58 @@ def test_brand_keywords_and_non_shares_are_not_candidates(text):
     assert registry.candidates(text) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "文三路90号3楼",
+        "文三路90号3栋",
+        "文三路90号A座",
+        "文三路90号附近",
+        "北京市朝阳区建国路88号SOHO现代城",
+    ],
+)
+def test_house_number_positives(text):
+    from astrbot_plugin_ios_shortcuts.rules.base import has_share_structure
+
+    assert has_share_structure(text) is True
+    assert build_default_registry().pick(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "我区2号地铁很方便",
+        "我区1号",
+        "我镇2号地块",
+        "我村3号",
+        "这个区1号楼很旧",
+        "该区1号",
+        "该镇2号",
+        "本区3号",
+        "文三路90号地铁口",
+    ],
+)
+def test_house_number_generic_prefixes_rejected(text):
+    registry = build_default_registry()
+    assert registry.candidates(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "地址：不夜城",
+        "地址：杭州西湖，近地铁",
+        "地址：保密",
+        "位置：稍等",
+    ],
+)
+def test_label_value_positives(text):
+    from astrbot_plugin_ios_shortcuts.rules.base import has_share_structure
+
+    assert has_share_structure(text) is True
+    assert build_default_registry().pick(text) is not None
+
+
 def test_map_domain_boundaries_are_strict():
     from astrbot_plugin_ios_shortcuts.rules.base import is_map_url
 
