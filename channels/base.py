@@ -35,7 +35,7 @@ class Message:
     html: str | None = None
     url: str | None = None
     intent: Intent | None = None
-    # 幂等键：同时用作厂商侧 OutId/SessionContext，重试时保持不变
+    # 幂等键：每次独立发送唯一，重试同一 Message 时保持不变（厂商侧 OutId/SessionContext）
     dedup_key: str | None = None
     labels: dict[str, Any] = field(default_factory=dict)
     # 正文首行前缀文案（默认「导航到」）

@@ -2,7 +2,7 @@
 
 可靠性要点（P4/P5）：
     - 仅重试可重试错误（网络超时/限频等），认证/配置/模板错误不重试；
-    - 重试时沿用同一个 Message.dedup_key（同时作为厂商 OutId / SessionContext）；
+    - 重试时沿用同一个 Message 及其 dedup_key（同时作为厂商 OutId / SessionContext）；
     - 通道级熔断：连续失败达阈值打开冷却期，冷却后半开放行一个试探；
     - 全局限日 + 单用户日限 + 单用户冷却 + 每分钟限频。
 """

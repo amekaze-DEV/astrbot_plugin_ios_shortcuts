@@ -23,6 +23,7 @@ from astrbot_plugin_ios_shortcuts.services.store import JsonStore
 from tests.conftest import FakeChannel, make_config
 
 IDENTITY = "testplat:user-1"
+OLD_DEDUP_PROMPT = "这条分享刚刚已经发送过，已跳过重复发送（去重窗口内不会重复扣费）。"
 
 
 class FakeResolver:
@@ -69,7 +70,9 @@ class Rig:
             limiter=RateLimiter(
                 daily_limit=200,
                 user_daily_limit=30,
-                cooldown_seconds=0,
+                cooldown_seconds=self.cfg.get_int(
+                    "security.cooldown_seconds", 10
+                ),
                 clock=self.clock,
             ),
             breaker=CircuitBreaker(clock=self.clock),
@@ -268,13 +271,41 @@ async def test_repeated_share_is_sent_again(tmp_path):
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
     )
     assert first.delivery.ok is True
+    # 越过默认 10 秒冷却后再次分享同一位置：不再被去重拦截
+    rig.clock.advance(11)
     second = await rig.dispatcher.handle_text(
         "高德地图 导航到灵隐寺 120.149,30.247", IDENTITY
     )
     assert second.delivery is not None and second.delivery.ok is True
     assert "已发送到" in second.user_message
-    assert "跳过" not in second.user_message
+    assert OLD_DEDUP_PROMPT not in second.user_message
     assert len(rig.channel.calls) == 2
+    # 两次独立分享各自生成唯一幂等键
+    keys = [msg.dedup_key for _, msg in rig.channel.calls]
+    assert all(keys) and keys[0] != keys[1]
+
+
+@pytest.mark.asyncio
+async def test_default_cooldown_second_share_is_rate_limited(tmp_path):
+    rig = Rig(tmp_path)  # 默认配置：security.cooldown_seconds = 10
+    await rig.bind()
+    text = "高德地图 导航到灵隐寺 120.149,30.247"
+    first = await rig.dispatcher.handle_text(text, IDENTITY)
+    assert first.delivery is not None and first.delivery.ok is True
+    second = await rig.dispatcher.handle_text(text, IDENTITY)
+    assert second.delivery is not None
+    assert second.delivery.ok is False
+    assert second.delivery.error_kind == "rate_limit"
+    assert "操作过于频繁" in second.user_message
+    assert "去重" not in second.user_message
+    assert OLD_DEDUP_PROMPT not in second.user_message
+    assert len(rig.channel.calls) == 1
+    # 冷却结束后可再次发送，且仍是独立的新幂等键
+    rig.clock.advance(11)
+    third = await rig.dispatcher.handle_text(text, IDENTITY)
+    assert third.delivery is not None and third.delivery.ok is True
+    keys = [msg.dedup_key for _, msg in rig.channel.calls]
+    assert len(keys) == 2 and keys[0] != keys[1]
 
 
 @pytest.mark.asyncio

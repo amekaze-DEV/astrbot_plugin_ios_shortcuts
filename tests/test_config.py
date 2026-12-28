@@ -48,6 +48,7 @@ def test_schema_order_and_key_fields():
         "shortcut.name",
         "advanced.declarative_rules",
         "advanced.disabled_rules",
+        "advanced.dedup_ttl_seconds",
     ):
         assert removed not in flat, f"旧配置路径应已移除: {removed}"
     dumped = json.dumps(schema, ensure_ascii=False).lower()
@@ -173,6 +174,43 @@ def test_legacy_paths_fallback_for_old_config():
     assert ConfigManager(legacy_none).mail_providers() == []
 
 
+def test_legacy_config_prunes_removed_keys_and_keeps_compat_paths():
+    cfg = make_config()
+    cfg.pop("navigation")
+    cfg["advanced"]["dedup_ttl_seconds"] = 300
+    cfg["security"]["auto_trigger"] = False
+    cfg["shortcut"] = {"name": "旧标签"}
+    cfg["channels"] = {
+        "mail_provider": "agently",
+        "enabled": True,
+        "mail_aliyun": {"access_key_id": "old-key"},
+    }
+
+    mgr = ConfigManager(cfg)
+    # 旧版兼容路径仍可读取
+    assert mgr.mail_providers() == ["agently"]
+    assert mgr.get("navigation.name") == "旧标签"
+    assert mgr.get_bool("navigation.auto_trigger") is False
+    # 已移除路径在加载时被清理
+    assert "dedup_ttl_seconds" not in cfg["advanced"]
+    assert "enabled" not in cfg["channels"]
+    assert "mail_aliyun" not in cfg["channels"]
+    masked = mgr.masked_dict()
+    assert "dedup_ttl_seconds" not in masked["advanced"]
+    assert "mail_aliyun" not in masked["channels"]
+    assert "dedup_ttl_seconds" not in mgr.masked_json()
+    assert [i for i in mgr.validate() if i.level == "error"] == []
+
+
+def test_masked_dict_filters_invalid_keys_added_later():
+    cfg = make_config()
+    mgr = ConfigManager(cfg)
+    mgr.raw["advanced"]["dedup_ttl_seconds"] = 300
+    mgr.raw["channels"] = {"enabled": True}
+    assert "dedup_ttl_seconds" not in mgr.masked_dict()["advanced"]
+    assert "channels" not in mgr.masked_dict()
+
+
 def test_default_app_amap_and_legacy_auto_normalized():
     # 缺省默认导航 App 为高德；旧的 auto 值读取时统一按高德处理且不报错
     mgr = ConfigManager(make_config())
@@ -216,6 +254,7 @@ def test_removed_config_paths_are_unknown():
         "channels.mail_tencent.secret_id",
         "shortcut.name",
         "advanced.declarative_rules",
+        "advanced.dedup_ttl_seconds",
     ):
         assert not mgr.is_known_path(old), old
     with pytest.raises(ValueError):
@@ -332,3 +371,14 @@ async def test_save_uses_callback():
     mgr.set("navigation.name", "回家")
     await mgr.save()
     assert calls == [1]
+
+
+@pytest.mark.asyncio
+async def test_save_prunes_invalid_keys():
+    cfg = make_config()
+    mgr = ConfigManager(cfg)
+    mgr.raw["advanced"]["dedup_ttl_seconds"] = 300
+    mgr.raw["channels"] = {"enabled": True}
+    await mgr.save()
+    assert "dedup_ttl_seconds" not in mgr.raw["advanced"]
+    assert "channels" not in mgr.raw

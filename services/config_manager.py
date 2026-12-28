@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -109,7 +109,16 @@ class ConfigManager:
         self._cfg = config if config is not None else {}
         self.schema = schema if schema is not None else load_schema()
         self._flat = flatten_schema(self.schema)
+        self._legacy_paths = {
+            p for paths in LEGACY_PATHS.values() for p in paths
+        }
+        self._container_paths = {
+            ".".join(path.split(".")[:i])
+            for path in (*self._flat, *self._legacy_paths)
+            for i in range(1, len(path.split(".")))
+        }
         self._save_cb = save_cb
+        self._prune_in_place(self._cfg)
 
     @property
     def raw(self) -> Any:
@@ -397,11 +406,49 @@ class ConfigManager:
             return out
         return node
 
+    # ---------- schema 过滤 ----------
+    def _prune_in_place(self, node: Any, prefix: str = "") -> None:
+        """按 schema 与兼容路径清理无效配置键（含历史残留键）。"""
+        if not isinstance(node, MutableMapping):
+            return
+        for key in list(node.keys()):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            value = node.get(key)
+            if path in self._flat or path in self._legacy_paths:
+                continue
+            if path in self._container_paths and isinstance(value, Mapping):
+                if isinstance(value, MutableMapping):
+                    self._prune_in_place(value, path)
+                    if not value:
+                        del node[key]
+                else:
+                    cleaned = self._prune_tree(value, path)
+                    if cleaned:
+                        node[key] = cleaned
+                    else:
+                        del node[key]
+            else:
+                del node[key]
+
+    def _prune_tree(self, node: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
+        """返回按 schema 与兼容路径裁剪后的配置副本。"""
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if path in self._flat or path in self._legacy_paths:
+                out[key] = copy.deepcopy(value) if isinstance(value, Mapping) else value
+            elif path in self._container_paths and isinstance(value, Mapping):
+                cleaned = self._prune_tree(value, path)
+                if cleaned:
+                    out[key] = cleaned
+        return out
+
     def masked_dict(self) -> dict[str, Any]:
-        """返回整个配置的脱敏副本（密钥→***，邮箱等联系方式打码）。"""
-        return self._mask_tree(
-            copy.deepcopy(dict(self._cfg)) if isinstance(self._cfg, Mapping) else {}
+        """返回整个配置的脱敏副本（密钥→***，邮箱等联系方式打码，无效键已过滤）。"""
+        data = (
+            self._prune_tree(self._cfg) if isinstance(self._cfg, Mapping) else {}
         )
+        return self._mask_tree(data)
 
     def masked_json(self) -> str:
         return json.dumps(
@@ -590,6 +637,7 @@ class ConfigManager:
 
     # ---------- 保存 ----------
     async def save(self) -> None:
+        self._prune_in_place(self._cfg)
         if self._save_cb is not None:
             res = self._save_cb()
             if asyncio.iscoroutine(res):

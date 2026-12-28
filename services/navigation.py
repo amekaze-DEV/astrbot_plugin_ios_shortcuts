@@ -13,9 +13,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
+import uuid
 
 from ..channels.base import Message, render_email_html
 from ..core import contract
@@ -235,8 +235,8 @@ class NavigationService:
         type_label = TYPE_LABELS.get(intent.type, intent.type)
         dest = display_name(intent)
         subject = f"[{name}] {app_label}·{type_label} → {dest}"
-        seed = f"{url}|{contact.email or ''}|{contact.identity or ''}"
-        dedup_key = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
+        # 每次独立分享生成唯一幂等键；同一次投递重试复用同一个 Message，键保持不变
+        dedup_key = uuid.uuid4().hex
         # 邮件正文精简为同一行「导航到 URL」，不放任何其他字符
         message = Message(
             subject=subject,
