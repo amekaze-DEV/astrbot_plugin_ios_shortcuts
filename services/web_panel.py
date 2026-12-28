@@ -25,7 +25,7 @@ from .binder import normalize_email
 
 ROUTE_PREFIX = "/astrbot_plugin_ios_shortcuts"
 PLUGIN_NAME = "astrbot_plugin_ios_shortcuts"
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.2.1"
 
 # 路由声明：(route, methods, desc)；具体处理函数在 register_web_apis 内闭包捕获插件实例
 ROUTE_SPECS: tuple[tuple[str, list[str], str], ...] = (
