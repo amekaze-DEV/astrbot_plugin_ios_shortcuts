@@ -67,20 +67,69 @@ _LABEL_VALUE_CHARS_RE = re.compile(r"^[\u4e00-\u9fa5A-Za-z0-9\s·•\-—#（）
 _LABEL_VALUE_PARTICLES_RE = re.compile(
     r"什么|怎么|如何|为什么|为啥|哪|谁|多少|吗|呢|吧|啊|呀|啦|嘛|了|不|没"
 )
+_LABEL_VALUE_PLACEHOLDERS = (
+    "未知",
+    "同上",
+    "待定",
+    "忘记",
+    "随便",
+    "不详",
+    "忘了",
+    "不准",
+    "发错",
+    "没有",
+    "什么",
+    "多少",
+    "不知道",
+    "不清楚",
+    "不记得",
+    "哪里",
+    "哪儿",
+    "哪个",
+)
+# 地点特征白名单：命中任一即视为地点样式；否则仅接受不含疑问/占位词的中文名
+_LABEL_PLACE_FEATURE_RE = re.compile(
+    r"路|街|号|区|县|市|镇|村|楼|大厦|广场|公园|寺|站|机场|园|岛|湖|山"
+)
+_LABEL_CN_NAME_RE = re.compile(r"^[\u4e00-\u9fa5·]{2,20}$")
 _LABEL_VALUE_TRIM = " \t。.,，;；!！?？:："
-# 结构化地址（仅两类）：
-# 1) 门牌号：道路/建筑名 + 数字 + 号/弄/栋/幢/单元
-# 2) 行政区划（省/市/县）+ 道路名
+# 结构化地址（仅保留「道路名 + 门牌号」一类）：
+# 道路/建筑名 + 数字 + 号/弄/栋/幢/单元
 _HOUSE_NUMBER_RE = re.compile(
-    r"[\u4e00-\u9fa5A-Za-z]{1,12}"
-    r"(?:路|街|大道|巷|弄|胡同|大街|道|小区|大厦|广场|花园|公寓|村|镇|乡|区|县|市)"
-    r"\s*\d+\s*(?:号|弄|栋|幢|单元)"
+    r"(?P<name>[\u4e00-\u9fa5A-Za-z]{1,12}"
+    r"(?:路|街|大道|巷|弄|胡同|大街|道|小区|大厦|广场|花园|公寓|村|镇|乡|区|县|市))"
+    r"\s*(?P<number>\d+)\s*(?P<unit>号|弄|栋|幢|单元)"
 )
-_ADMIN_ROAD_RE = re.compile(
-    r"[\u4e00-\u9fa5]{2,8}(?:省|自治区|市|县)"
-    r"(?:[\u4e00-\u9fa5]{0,8}(?:区|县|市))?"
-    r"(?:(?!的)[\u4e00-\u9fa5A-Za-z0-9]){1,8}?(?:路|街|大道|巷|弄|胡同|大街)"
+# 门牌号前缀泛称：不作为道路/建筑名
+_HOUSE_NUMBER_GENERIC_PREFIXES = (
+    "城市",
+    "都市",
+    "本市",
+    "我市",
+    "该市",
+    "咱们市",
+    "这个市",
+    "整个市",
+    "地区",
+    "区域",
+    "本地区",
+    "该地区",
+    "这个地区",
+    "本区域",
+    "该区域",
+    "这个区域",
+    "全市",
+    "全县",
+    "本县",
+    "我县",
+    "该县",
+    "咱们县",
+    "这个县",
+    "全区",
+    "本区",
 )
+# 「号」后允许的地标/建筑词首字（其余中文/字母数字一律视为非门牌语境）
+_HOUSE_NUMBER_FOLLOW_ALLOWED = frozenset("楼院室地大厦广场")
 
 
 class ShortLinkError(Exception):
@@ -171,7 +220,7 @@ def strip_urls(text: str) -> str:
 
 
 def _valid_label_value(value: str) -> bool:
-    """按值特征判断标签后是否为有效地点值（不依赖具体占位词黑名单）。"""
+    """标签值判定：地点特征白名单，或为不含疑问/占位词的中文名。"""
     v = (value or "").strip()
     if not v:
         return False
@@ -187,8 +236,38 @@ def _valid_label_value(value: str) -> bool:
     # 至少包含中文或字母，排除纯数字等占位值
     if not re.search(r"[\u4e00-\u9fa5A-Za-z]", v):
         return False
-    # 不含疑问/否定/语气助词等口语化成分
-    return not bool(_LABEL_VALUE_PARTICLES_RE.search(v))
+    # 明确拒绝疑问/占位/口语否定值
+    if any(word in v for word in _LABEL_VALUE_PLACEHOLDERS):
+        return False
+    if _LABEL_VALUE_PARTICLES_RE.search(v):
+        return False
+    # 含地点特征，或为纯中文名称
+    if _LABEL_PLACE_FEATURE_RE.search(v):
+        return True
+    return bool(_LABEL_CN_NAME_RE.match(v))
+
+
+def _is_house_number_match(body: str, match: re.Match[str]) -> bool:
+    """校验门牌号匹配：排除泛称前缀与非门牌语境的「号」后续。"""
+    name = match.group("name")
+    if any(name.endswith(prefix) for prefix in _HOUSE_NUMBER_GENERIC_PREFIXES):
+        return False
+    if match.group("unit") == "号":
+        rest = body[match.end() :].lstrip()
+        if rest:
+            ch = rest[0]
+            if ch not in _HOUSE_NUMBER_FOLLOW_ALLOWED and (
+                ch.isalnum() or "\u4e00" <= ch <= "\u9fa5"
+            ):
+                return False
+    return True
+
+
+def _has_house_number(body: str) -> bool:
+    return any(
+        _is_house_number_match(body, match)
+        for match in _HOUSE_NUMBER_RE.finditer(body)
+    )
 
 
 def _has_share_label(body: str) -> bool:
@@ -207,7 +286,7 @@ def has_share_structure(text: str) -> bool:
         return True
     if _has_share_label(body):
         return True
-    return bool(_HOUSE_NUMBER_RE.search(body) or _ADMIN_ROAD_RE.search(body))
+    return _has_house_number(body)
 
 
 def looks_like_share(text: str) -> bool:

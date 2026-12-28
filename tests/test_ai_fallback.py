@@ -153,8 +153,7 @@ def test_looks_like_location_input_heuristic():
     assert NavigationService.looks_like_location_input("https://maps.app.goo.gl/abc123")
     assert NavigationService.looks_like_location_input("maps.app.goo.gl/abc123")
     assert NavigationService.looks_like_location_input("杭州市西湖区文三路90号")
-    assert NavigationService.looks_like_location_input("浙江省杭州市西湖区文三路")
-    assert NavigationService.looks_like_location_input("杭州市文三路")
+    assert NavigationService.looks_like_location_input("地址：杭州市文三路")
     assert NavigationService.looks_like_location_input("地址：灵隐寺")
     assert NavigationService.looks_like_location_input("位置：西湖")
     assert NavigationService.looks_like_location_input("定位：天安门")
@@ -181,8 +180,20 @@ def test_looks_like_location_input_heuristic():
         "下班顺路买点菜",
         "我明天前往上海出差",
         "分享的位置我打不开",
+        "北京城市道路很堵",
+        "这个城市道路很堵",
+        "我们市这条路很堵",
+        "咱们市新修路",
+        "这个地区2号线的地铁很方便",
+        "全市1号文件",
+        "本市1号政策",
+        "杭州市文三路",
+        "浙江省杭州市西湖区文三路",
         "地址：什么意思",
         "地址：不详",
+        "地址：未知",
+        "地址：同上",
+        "位置：随便",
         "位置：发错了",
         "坐标：没有",
         "灵隐寺",

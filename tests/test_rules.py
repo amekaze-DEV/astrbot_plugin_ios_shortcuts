@@ -507,8 +507,20 @@ async def test_qqmap_text_and_negatives():
         "下班顺路买点菜",
         "我明天前往上海出差",
         "分享的位置我打不开",
+        "北京城市道路很堵",
+        "这个城市道路很堵",
+        "我们市这条路很堵",
+        "咱们市新修路",
+        "这个地区2号线的地铁很方便",
+        "全市1号文件",
+        "本市1号政策",
+        "杭州市文三路",
+        "浙江省杭州市西湖区文三路",
         "地址：什么意思",
         "地址：不详",
+        "地址：未知",
+        "地址：同上",
+        "位置：随便",
         "位置：发错了",
         "坐标：没有",
         "灵隐寺",
@@ -568,7 +580,8 @@ def test_candidates_positive_for_links_and_share_structures():
     assert registry.pick("腾讯地图 导航到西湖 120.149,30.247").name == "qqmap"
     assert registry.pick("地址：灵隐寺") is not None
     assert registry.pick("目的地：天安门") is not None
-    assert registry.pick("杭州市文三路") is not None
+    assert registry.pick("地址：杭州市文三路") is not None
+    assert registry.pick("杭州市文三路") is None
 
 
 @pytest.mark.asyncio
