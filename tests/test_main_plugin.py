@@ -459,6 +459,28 @@ async def test_listener_ignores_commands_and_unrelated_and_group(make_plugin):
 
 
 @pytest.mark.asyncio
+async def test_listener_plain_chat_passes_through_without_reply_or_stop(make_plugin):
+    """普通对话不产生回复、不终止事件，交回默认处理器与 LLM 流程。"""
+    p = make_plugin()
+    await p.initialize()
+    try:
+        fake = swap_email_channel(p)
+        for text in (
+            "你好",
+            "今天天气怎么样",
+            "我在市中心等你",
+            "我想去学校",
+            "帮我看看 https://example.com 这个链接",
+        ):
+            ev = FakeEvent(text)
+            assert await collect(p.on_any_message(ev)) == []
+            assert ev.stopped is False
+        assert fake.calls == []
+    finally:
+        await p.terminate()
+
+
+@pytest.mark.asyncio
 async def test_listener_send_failure_reports_error_not_crash(make_plugin):
     from astrbot_plugin_ios_shortcuts.channels.base import SendResult
 

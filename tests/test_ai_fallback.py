@@ -149,12 +149,15 @@ def test_looks_like_location_input_heuristic():
     assert NavigationService.looks_like_location_input("地址：灵隐寺")
     assert NavigationService.looks_like_location_input("导航到天安门")
 
-    # 普通聊天不得触发 AI
+    # 普通聊天（含常见地点词/普通网页链接）不得触发 AI 或回复未绑定
     for text in (
         "今天天气不错",
         "中午吃什么",
         "帮我写一段代码",
         "毫无关系的一段话",
+        "我在市中心等你",
+        "我想去学校",
+        "帮我看看 https://example.com 这个链接",
         "",
     ):
         assert NavigationService.looks_like_location_input(text) is False
@@ -367,6 +370,33 @@ def _swap_channel(plugin):
     plugin.delivery._channels = plugin.channels
     plugin.delivery._order = list(plugin.channels)
     return fake
+
+
+@pytest.mark.asyncio
+async def test_plugin_ai_fallback_address_share_converts_and_replies(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IOS_SHORTCUTS_DATA_DIR", str(tmp_path / "data"))
+    provider = _FakeProvider(
+        ai_reply(name="灵隐寺", address="杭州市西湖区灵隐路法云弄1号")
+    )
+    plugin = IosShortcutsPlugin(_FakeContext(provider), make_config())
+    await plugin.initialize()
+    try:
+        await plugin.binder.bind_verified(IDENTITY, "email", "me@example.com")
+        fake = _swap_channel(plugin)
+        ev = FakeEvent("地址：灵隐寺")
+        out = await collect(plugin.on_any_message(ev))
+        assert out and "已发送到 m***@example.com" in out[0]
+        assert ev.stopped is True
+        assert len(provider.calls) == 1
+        assert provider.calls[0]["prompt"] == "地址：灵隐寺"
+        to, message = fake.calls[0]
+        assert to == "me@example.com"
+        assert message.url.startswith("iosamap://path?")
+        assert "灵隐寺" in message.subject
+    finally:
+        await plugin.terminate()
 
 
 @pytest.mark.asyncio
