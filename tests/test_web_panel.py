@@ -187,7 +187,7 @@ async def test_build_status_masks_sensitive_fields(monkeypatch, tmp_path):
         plugin._alerts.append((1700000000.0, "通道 email 连续失败已熔断"))
         data = await build_status(plugin)
         assert data["plugin"]["name"] == "astrbot_plugin_ios_shortcuts"
-        assert data["plugin"]["version"] == "0.2.1"
+        assert data["plugin"]["version"] == "0.2.2"
         assert data["plugin"]["disabled"] is False
         assert data["plugin"]["shortcut_name"] == "地图直达"
         assert data["issues"] == []
