@@ -1,7 +1,7 @@
 name: astrbot_plugin_ios_shortcuts
 display_name: CarPlay助手
 desc: 解析高德/百度/腾讯地图分享为 iOS 导航 URL（iosamap:// / baidumap:// / qqmap://）并通过邮件发送；邮件服务与导航解析模块化拆分，支持多邮件服务商优先级与自动降级
-version: "0.2.2"
+version: "0.2.3"
 author: amekaze
 category: productivity
 astrbot_version: ">=4.30,<5"
